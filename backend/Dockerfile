@@ -87,6 +87,7 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 
 # --- Application -----------------------------------------------------------
 COPY app.py .
+COPY jira_api.py .
 
 RUN mkdir -p /data
 EXPOSE 8000

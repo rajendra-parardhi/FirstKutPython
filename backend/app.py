@@ -910,6 +910,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# StoryForge <-> Jira Cloud proxy (see jira_api.py / .env.example)
+from jira_api import router as jira_router  # noqa: E402
+
+app.include_router(jira_router)
+
 class AssetExtractionPayload(BaseModel):
     fileKey: str
     token: str
