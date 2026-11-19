@@ -1,0 +1,89 @@
+import React, { useContext } from "react";
+import { AppCtx } from "../../context/AppCtx";
+
+export function MatchModal() {
+  const { irEvaluationResult, isMatchModalOpen, handleDecisionEnrichRepo, handleDecisionContinueAi } = useContext(AppCtx);
+
+  return (
+    <>
+      {isMatchModalOpen && (
+        <div
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            width: "100vw",
+            height: "100vh",
+            backgroundColor: "rgba(0, 0, 0, 0.75)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            zIndex: 10000
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: "#0f172a",
+              border: "1px solid #38bdf8",
+              borderRadius: "10px",
+              width: "500px",
+              maxWidth: "92vw",
+              padding: "24px",
+              boxShadow: "0 20px 45px rgba(0, 0, 0, 0.8)",
+              color: "#f8fafc"
+            }}
+          >
+            <h3 style={{ margin: "0 0 12px 0", color: "#f59e0b", fontSize: "16px" }}>
+              ⚠️ Insufficient Retrieval Coverage
+            </h3>
+           
+            <p style={{ fontSize: "13px", lineHeight: "1.5", color: "#cbd5e1" }}>
+              The Knowledge Repo does not contain enough matching evidence for this request.
+              <br /><br />
+              <strong>Status:</strong> {irEvaluationResult?.status}
+              <br />
+              <strong>Relevance Score:</strong> {Math.round((irEvaluationResult?.relevance || 0) * 100)}% | <strong>Coverage:</strong> {Math.round((irEvaluationResult?.coverage || 0) * 100)}%
+              <br /><br />
+              Would you like to build or enrich the Knowledge Repo before proceeding?
+            </p>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
+              <button
+                onClick={handleDecisionContinueAi}
+                style={{
+                  background: "#334155",
+                  border: "none",
+                  color: "#cbd5e1",
+                  borderRadius: "6px",
+                  padding: "9px 15px",
+                  fontSize: "12px",
+                  fontWeight: "bold",
+                  cursor: "pointer"
+                }}
+              >
+                No, Continue with AI
+              </button>
+
+              <button
+                onClick={handleDecisionEnrichRepo}
+                style={{
+                  background: "#0284c7",
+                  border: "none",
+                  color: "#ffffff",
+                  borderRadius: "6px",
+                  padding: "9px 15px",
+                  fontSize: "12px",
+                  fontWeight: "bold",
+                  cursor: "pointer"
+                }}
+              >
+                Yes, Build/Update Repo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
