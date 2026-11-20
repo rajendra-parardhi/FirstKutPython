@@ -38,17 +38,17 @@ export function ControlPanel() {
                 style={{
                   width: "100%",
                   padding: "10px 14px",
-                  background: "linear-gradient(135deg, #1e293b, #0f172a)",
-                  border: "1px solid #38bdf8",
+                  background: "linear-gradient(135deg, var(--surface-2), var(--surface))",
+                  border: "1px solid var(--accent)",
                   borderRadius: "6px",
-                  color: "#38bdf8",
+                  color: "var(--accent)",
                   fontSize: "12px",
                   fontWeight: "bold",
                   cursor: "pointer",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.3)",
+                  boxShadow: "var(--shadow-2)",
                   flexShrink: 0
                 }}
               >
@@ -57,9 +57,9 @@ export function ControlPanel() {
                   <span>Knowledge Base</span>
                 </div>
                 <span style={{
-                  background: uiJsonOutput ? "#10b98125" : "#64748b25",
-                  color: uiJsonOutput ? "#34d399" : "#94a3b8",
-                  border: `1px solid ${uiJsonOutput ? "#10b981" : "#475569"}`,
+                  background: uiJsonOutput ? "var(--success)25" : "var(--text-3)25",
+                  color: uiJsonOutput ? "var(--success)" : "var(--text-3)",
+                  border: `1px solid ${uiJsonOutput ? "var(--success)" : "var(--text-2)"}`,
                   padding: "2px 6px",
                   borderRadius: "4px",
                   fontSize: "10px"
@@ -75,10 +75,10 @@ export function ControlPanel() {
                   display: "flex",
                   flexDirection: "column",
                   height: "350px",
-                  border: "1px solid #334155",
+                  border: "1px solid var(--border-strong)",
                   borderRadius: "8px",
-                  backgroundColor: "#0b1329",
-                  boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+                  backgroundColor: "var(--bg)",
+                  boxShadow: "var(--shadow-3)",
                   overflow: "hidden",
                   flexShrink: 0
                 }}
@@ -90,24 +90,24 @@ export function ControlPanel() {
                     alignItems: "center",
                     justifyContent: "space-between",
                     padding: "10px 14px",
-                    backgroundColor: "#1e293b",
-                    borderBottom: "1px solid #334155",
+                    backgroundColor: "var(--surface-2)",
+                    borderBottom: "1px solid var(--border-strong)",
                     flexShrink: 0
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center" }}>
-                    <span className="term-dot red" style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "#ef4444", marginRight: "6px" }}></span>
-                    <span className="term-dot yellow" style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "#f59e0b", marginRight: "6px" }}></span>
-                    <span className="term-dot green" style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "#10b981", marginRight: "10px" }}></span>
-                    <span className="term-title" style={{ color: "#cbd5e1", fontSize: "11px", fontWeight: "bold", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.8px" }}>
+                    <span className="term-dot red" style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "var(--danger)", marginRight: "6px" }}></span>
+                    <span className="term-dot yellow" style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "var(--warning)", marginRight: "6px" }}></span>
+                    <span className="term-dot green" style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "var(--success)", marginRight: "10px" }}></span>
+                    <span className="term-title" style={{ color: "var(--text-2)", fontSize: "11px", fontWeight: "bold", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.8px" }}>
                       SYSTEM LOGS & PIPELINE TELEMETRY
                     </span>
                   </div>
 
                   <span style={{
                     fontSize: "9px",
-                    background: "#0284c7",
-                    color: "#ffffff",
+                    background: "var(--accent-hover)",
+                    color: "var(--on-accent)",
                     padding: "2px 7px",
                     borderRadius: "4px",
                     fontWeight: "600",
@@ -128,30 +128,30 @@ export function ControlPanel() {
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", margin: "0 0 10px 0" }}>
-                    <span style={{ color: "#38bdf8", fontSize: "12px" }}>❯</span>
-                    <p className="log-text" style={{ color: "#38bdf8", fontWeight: "600", margin: 0, fontSize: "11.5px" }}>
+                    <span style={{ color: "var(--accent)", fontSize: "12px" }}>❯</span>
+                    <p className="log-text" style={{ color: "var(--accent)", fontWeight: "600", margin: 0, fontSize: "11.5px" }}>
                       {uiStatus}
                     </p>
                   </div>
                  
                   {liveSteps.length > 0 && (
-                    <div className="metrics-profiler" style={{ borderTop: "1px solid #1e293b", paddingTop: "8px" }}>
-                      <div style={{ color: "#94a3b8", fontSize: "10px", marginBottom: "8px", letterSpacing: "0.6px", fontWeight: "bold" }}>
+                    <div className="metrics-profiler" style={{ borderTop: "1px solid var(--surface-2)", paddingTop: "8px" }}>
+                      <div style={{ color: "var(--text-3)", fontSize: "10px", marginBottom: "8px", letterSpacing: "0.6px", fontWeight: "bold" }}>
                         PIPELINE EXECUTION STAGES:
                       </div>
                      
                       {liveSteps.map((step) => {
-                        let stepColor = "#64748b";
+                        let stepColor = "var(--text-3)";
                         let statusMarker = "waiting";
                        
                         if (step.status === "completed") {
-                          stepColor = "#34d399";
+                          stepColor = "var(--success)";
                           statusMarker = `✓ ${step.duration}`;
                         } else if (step.status === "processing") {
-                          stepColor = "#fbbf24";
+                          stepColor = "var(--warning)";
                           statusMarker = "processing...";
                         } else if (step.status === "failed") {
-                          stepColor = "#f87171";
+                          stepColor = "var(--danger)";
                           statusMarker = "✗ failed";
                         }
 
@@ -177,22 +177,22 @@ export function ControlPanel() {
                         style={{
                           marginTop: "12px",
                           padding: "10px",
-                          backgroundColor: "#111c38",
+                          backgroundColor: "var(--surface-2)",
                           borderRadius: "6px",
-                          border: "1px solid #1e293b",
+                          border: "1px solid var(--surface-2)",
                           display: "flex",
                           flexDirection: "column",
                           gap: "6px"
                         }}
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ color: "#94a3b8", fontSize: "10.5px", fontWeight: "bold" }}>SYNTHESIS ENGINE:</span>
+                          <span style={{ color: "var(--text-3)", fontSize: "10.5px", fontWeight: "bold" }}>SYNTHESIS ENGINE:</span>
                          
                           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                             <span style={{
-                              color: "#38bdf8",
-                              backgroundColor: "#0369a120",
-                              border: "1px solid #0284c7",
+                              color: "var(--accent)",
+                              backgroundColor: "var(--accent-strong)20",
+                              border: "1px solid var(--accent-hover)",
                               padding: "2px 8px",
                               borderRadius: "4px",
                               fontWeight: "bold",
@@ -205,8 +205,8 @@ export function ControlPanel() {
                             <button
                               onClick={() => setIsEngineModalOpen(true)}
                               style={{
-                                background: "#0284c7",
-                                color: "#ffffff",
+                                background: "var(--accent-hover)",
+                                color: "var(--on-accent)",
                                 border: "none",
                                 borderRadius: "4px",
                                 padding: "2px 6px",
@@ -221,11 +221,11 @@ export function ControlPanel() {
                           </div>
                         </div>
 
-                        <div style={{ borderTop: "1px dashed #1e293b", paddingTop: "6px", marginTop: "2px" }}>
-                          <span style={{ color: "#f59e0b", fontSize: "10px", fontWeight: "bold", display: "block", marginBottom: "3px" }}>
+                        <div style={{ borderTop: "1px dashed var(--surface-2)", paddingTop: "6px", marginTop: "2px" }}>
+                          <span style={{ color: "var(--warning)", fontSize: "10px", fontWeight: "bold", display: "block", marginBottom: "3px" }}>
                             ELABORATED ARCHITECTURAL CONTEXT:
                           </span>
-                          <p style={{ color: "#cbd5e1", fontSize: "10.5px", lineHeight: "1.4", margin: 0 }}>
+                          <p style={{ color: "var(--text-2)", fontSize: "10.5px", lineHeight: "1.4", margin: 0 }}>
                             {modelSelectionReason}
                           </p>
                         </div>
@@ -238,10 +238,10 @@ export function ControlPanel() {
                             justifyContent: "space-between",
                             fontSize: "11px",
                             margin: "10px 0 0 0",
-                            borderTop: "1px dashed #334155",
+                            borderTop: "1px dashed var(--border-strong)",
                             paddingTop: "8px",
                             fontWeight: "bold",
-                            color: "#60a5fa"
+                            color: "var(--accent)"
                           }}
                         >
                           <span>TOTAL ENGINE RUNTIME</span>
@@ -276,10 +276,10 @@ export function ControlPanel() {
                     type="button"
                     onClick={() => setIsZipModalOpen(true)}
                     style={{
-                      background: "#1e293b",
-                      border: "1px dashed #38bdf8",
+                      background: "var(--surface-2)",
+                      border: "1px dashed var(--accent)",
                       borderRadius: "6px",
-                      color: "#38bdf8",
+                      color: "var(--accent)",
                       fontSize: "11.5px",
                       fontWeight: "600",
                       padding: "7px 10px",
@@ -301,14 +301,14 @@ export function ControlPanel() {
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
                     <h4 style={{ margin: 0 }}>Uploaded Input Image:</h4>
                     {selectedFile && (
-                      <span style={{ fontSize: "10.5px", color: "#38bdf8", fontWeight: "600" }}>
+                      <span style={{ fontSize: "10.5px", color: "var(--accent)", fontWeight: "600" }}>
                         {formatFileSize(selectedFile.size)}
                       </span>
                     )}
                   </div>
                   <img src={imagePreview} alt="Uploaded interface" className="source-img" style={{ maxHeight: "220px", objectFit: "contain" }} />
                   {selectedFile && (
-                    <span style={{ fontSize: "11px", color: "#94a3b8", display: "block", marginTop: "4px", textAlign: "center", wordBreak: "break-all" }}>
+                    <span style={{ fontSize: "11px", color: "var(--text-3)", display: "block", marginTop: "4px", textAlign: "center", wordBreak: "break-all" }}>
                       📄 {selectedFile.name}
                     </span>
                   )}

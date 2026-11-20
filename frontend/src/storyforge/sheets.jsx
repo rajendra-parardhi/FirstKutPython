@@ -105,7 +105,7 @@ export function ConnectionsSheet() {
               </>
             )}
             {cfg.error ? (
-              <div style={{ color: "#C62A2A", marginTop: 6 }}>
+              <div style={{ color: "var(--danger)", marginTop: 6 }}>
                 <b>Last error:</b> {cfg.error}
               </div>
             ) : null}

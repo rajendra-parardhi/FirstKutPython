@@ -41,8 +41,8 @@ export function OutputPanel() {
                 alignItems: "center",
                 justifyContent: "space-between",
                 padding: "10px 16px",
-                background: "#091122",
-                borderBottom: "1px solid #334155",
+                background: "var(--bg)",
+                borderBottom: "1px solid var(--border-strong)",
                 gap: "12px",
                 flexWrap: "wrap"
               }}
@@ -67,15 +67,15 @@ export function OutputPanel() {
                       cursor: "pointer",
                       fontSize: "12.5px",
                       fontWeight: activeUiTab === "analysis" ? "700" : "500",
-                      background: activeUiTab === "analysis" ? "#1e293b" : "#0f172a",
-                      color: activeUiTab === "analysis" ? "#38bdf8" : "#94a3b8",
-                      border: activeUiTab === "analysis" ? "1px solid #38bdf8" : "1px solid #334155",
-                      boxShadow: activeUiTab === "analysis" ? "0 2px 10px rgba(56, 189, 248, 0.2)" : "none",
+                      background: activeUiTab === "analysis" ? "var(--surface-2)" : "var(--surface)",
+                      color: activeUiTab === "analysis" ? "var(--accent)" : "var(--text-3)",
+                      border: activeUiTab === "analysis" ? "1px solid var(--accent)" : "1px solid var(--border-strong)",
+                      boxShadow: activeUiTab === "analysis" ? "var(--shadow-1)" : "none",
                       transition: "all 0.2s ease"
                     }}
                   >
                     <span></span>
-                    <span>Image Analysis: <strong style={{ color: "#f8fafc" }}>{analysisSubTabNames[activeAnalysisSubTab] || "UI Elements"}</strong></span>
+                    <span>Image Analysis: <strong style={{ color: "var(--text)" }}>{analysisSubTabNames[activeAnalysisSubTab] || "UI Elements"}</strong></span>
                     <span style={{ fontSize: "10px", marginLeft: "4px" }}>{isAnalysisDropdownOpen ? "▲" : "▼"}</span>
                   </button>
 
@@ -85,12 +85,12 @@ export function OutputPanel() {
                         position: "absolute",
                         top: "calc(100% + 6px)",
                         left: 0,
-                        background: "#0f172a",
-                        border: "1px solid #334155",
+                        background: "var(--surface)",
+                        border: "1px solid var(--border-strong)",
                         borderRadius: "8px",
                         padding: "6px",
                         minWidth: "220px",
-                        boxShadow: "0 12px 30px rgba(0, 0, 0, 0.75)",
+                        boxShadow: "var(--shadow-3)",
                         zIndex: 1000,
                         display: "flex",
                         flexDirection: "column",
@@ -120,8 +120,8 @@ export function OutputPanel() {
                             padding: "8px 12px",
                             borderRadius: "5px",
                             border: "none",
-                            background: activeUiTab === "analysis" && activeAnalysisSubTab === subTab.id ? "#1e293b" : "transparent",
-                            color: activeUiTab === "analysis" && activeAnalysisSubTab === subTab.id ? "#38bdf8" : "#cbd5e1",
+                            background: activeUiTab === "analysis" && activeAnalysisSubTab === subTab.id ? "var(--surface-2)" : "transparent",
+                            color: activeUiTab === "analysis" && activeAnalysisSubTab === subTab.id ? "var(--accent)" : "var(--text-2)",
                             fontSize: "12px",
                             fontWeight: activeUiTab === "analysis" && activeAnalysisSubTab === subTab.id ? "700" : "500",
                             textAlign: "left",
@@ -130,7 +130,7 @@ export function OutputPanel() {
                         >
                           <span>{subTab.label}</span>
                           {activeUiTab === "analysis" && activeAnalysisSubTab === subTab.id && (
-                            <span style={{ color: "#38bdf8", fontSize: "12px" }}>✓</span>
+                            <span style={{ color: "var(--accent)", fontSize: "12px" }}>✓</span>
                           )}
                         </button>
                       ))}
@@ -156,15 +156,15 @@ export function OutputPanel() {
                       cursor: "pointer",
                       fontSize: "12.5px",
                       fontWeight: activeUiTab === "generated_code" ? "700" : "500",
-                      background: activeUiTab === "generated_code" ? "#1e293b" : "#0f172a",
-                      color: activeUiTab === "generated_code" ? "#38bdf8" : "#94a3b8",
-                      border: activeUiTab === "generated_code" ? "1px solid #38bdf8" : "1px solid #334155",
-                      boxShadow: activeUiTab === "generated_code" ? "0 2px 10px rgba(56, 189, 248, 0.2)" : "none",
+                      background: activeUiTab === "generated_code" ? "var(--surface-2)" : "var(--surface)",
+                      color: activeUiTab === "generated_code" ? "var(--accent)" : "var(--text-3)",
+                      border: activeUiTab === "generated_code" ? "1px solid var(--accent)" : "1px solid var(--border-strong)",
+                      boxShadow: activeUiTab === "generated_code" ? "var(--shadow-1)" : "none",
                       transition: "all 0.2s ease"
                     }}
                   >
                     <span></span>
-                    <span>Code & Preview: <strong style={{ color: "#f8fafc" }}>{activeCodeSubTab === "html" ? "HTML / CSS" : "Flutter"}</strong></span>
+                    <span>Code & Preview: <strong style={{ color: "var(--text)" }}>{activeCodeSubTab === "html" ? "HTML / CSS" : "Flutter"}</strong></span>
                     <span style={{ fontSize: "10px", marginLeft: "4px" }}>{isCodeDropdownOpen ? "▲" : "▼"}</span>
                   </button>
 
@@ -174,12 +174,12 @@ export function OutputPanel() {
                         position: "absolute",
                         top: "calc(100% + 6px)",
                         left: 0,
-                        background: "#0f172a",
-                        border: "1px solid #334155",
+                        background: "var(--surface)",
+                        border: "1px solid var(--border-strong)",
                         borderRadius: "8px",
                         padding: "6px",
                         minWidth: "240px",
-                        boxShadow: "0 12px 30px rgba(0, 0, 0, 0.75)",
+                        boxShadow: "var(--shadow-3)",
                         zIndex: 1000,
                         display: "flex",
                         flexDirection: "column",
@@ -202,8 +202,8 @@ export function OutputPanel() {
                           padding: "8px 12px",
                           borderRadius: "5px",
                           border: "none",
-                          background: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "#1e293b" : "transparent",
-                          color: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "#38bdf8" : "#cbd5e1",
+                          background: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "var(--surface-2)" : "transparent",
+                          color: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "var(--accent)" : "var(--text-2)",
                           fontSize: "12px",
                           fontWeight: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "700" : "500",
                           textAlign: "left",
@@ -212,7 +212,7 @@ export function OutputPanel() {
                       >
                         <span> HTML / CSS Code</span>
                         {activeUiTab === "generated_code" && activeCodeSubTab === "html" && (
-                          <span style={{ color: "#38bdf8", fontSize: "12px" }}>✓</span>
+                          <span style={{ color: "var(--accent)", fontSize: "12px" }}>✓</span>
                         )}
                       </button>
 
@@ -232,8 +232,8 @@ export function OutputPanel() {
                           padding: "8px 12px",
                           borderRadius: "5px",
                           border: "none",
-                          background: activeUiTab === "generated_code" && activeCodeSubTab === "flutter" ? "#1e293b" : "transparent",
-                          color: activeUiTab === "generated_code" && activeCodeSubTab === "flutter" ? "#38bdf8" : "#cbd5e1",
+                          background: activeUiTab === "generated_code" && activeCodeSubTab === "flutter" ? "var(--surface-2)" : "transparent",
+                          color: activeUiTab === "generated_code" && activeCodeSubTab === "flutter" ? "var(--accent)" : "var(--text-2)",
                           fontSize: "12px",
                           fontWeight: activeUiTab === "generated_code" && activeCodeSubTab === "flutter" ? "700" : "500",
                           textAlign: "left",
@@ -242,11 +242,11 @@ export function OutputPanel() {
                       >
                         <span> Flutter Code</span>
                         {activeUiTab === "generated_code" && activeCodeSubTab === "flutter" && (
-                          <span style={{ color: "#38bdf8", fontSize: "12px" }}>✓</span>
+                          <span style={{ color: "var(--accent)", fontSize: "12px" }}>✓</span>
                         )}
                       </button>
 
-                      <div style={{ height: "1px", background: "#334155", margin: "4px 0" }} />
+                      <div style={{ height: "1px", background: "var(--border-strong)", margin: "4px 0" }} />
 
                       {/* Split View Toggle Option */}
                       <button
@@ -264,8 +264,8 @@ export function OutputPanel() {
                           padding: "8px 12px",
                           borderRadius: "5px",
                           border: "none",
-                          background: isSideBySidePreview ? "#0284c725" : "transparent",
-                          color: isSideBySidePreview ? "#38bdf8" : "#cbd5e1",
+                          background: isSideBySidePreview ? "var(--accent-hover)25" : "transparent",
+                          color: isSideBySidePreview ? "var(--accent)" : "var(--text-2)",
                           fontSize: "12px",
                           fontWeight: isSideBySidePreview ? "700" : "500",
                           textAlign: "left",
@@ -277,8 +277,8 @@ export function OutputPanel() {
                           fontSize: "10px",
                           padding: "2px 6px",
                           borderRadius: "4px",
-                          background: isSideBySidePreview ? "#0284c7" : "#334155",
-                          color: "#fff"
+                          background: isSideBySidePreview ? "var(--accent-hover)" : "var(--border-strong)",
+                          color: "var(--on-accent)"
                         }}>
                           {isSideBySidePreview ? "ENABLED" : "OFF"}
                         </span>
@@ -306,7 +306,7 @@ export function OutputPanel() {
                   <button
                     className="copy-btn"
                     onClick={openInDartPad}
-                    style={{ margin: 0, position: "static", background: "#059669", color: "#ffffff" }}
+                    style={{ margin: 0, position: "static", background: "var(--success)", color: "var(--on-accent)" }}
                     title="Open code directly inside interactive Google DartPad runner"
                   >
                      Open in Live Playground

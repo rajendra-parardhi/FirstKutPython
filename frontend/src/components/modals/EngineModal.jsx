@@ -14,7 +14,7 @@ export function EngineModal() {
             left: 0,
             width: "100vw",
             height: "100vh",
-            backgroundColor: "rgba(0, 0, 0, 0.75)",
+            backgroundColor: "var(--overlay)",
             backdropFilter: "blur(4px)",
             display: "flex",
             justifyContent: "center",
@@ -25,22 +25,22 @@ export function EngineModal() {
         >
           <div
             style={{
-              backgroundColor: "#0f172a",
-              border: "1px solid #334155",
+              backgroundColor: "var(--surface)",
+              border: "1px solid var(--border-strong)",
               borderRadius: "10px",
               width: "560px",
               maxWidth: "92vw",
               padding: "24px",
-              boxShadow: "0 20px 40px rgba(0, 0, 0, 0.6)",
+              boxShadow: "var(--shadow-3)",
               display: "flex",
               flexDirection: "column",
               gap: "16px",
-              color: "#f8fafc"
+              color: "var(--text)"
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #334155", paddingBottom: "12px" }}>
-              <h3 style={{ margin: 0, fontSize: "16px", color: "#38bdf8", display: "flex", alignItems: "center", gap: "8px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--border-strong)", paddingBottom: "12px" }}>
+              <h3 style={{ margin: 0, fontSize: "16px", color: "var(--accent)", display: "flex", alignItems: "center", gap: "8px" }}>
                 <span>⚡</span> Synthesis Engine Architecture & Telemetry
               </h3>
               <button
@@ -48,7 +48,7 @@ export function EngineModal() {
                 style={{
                   background: "transparent",
                   border: "none",
-                  color: "#94a3b8",
+                  color: "var(--text-3)",
                   fontSize: "18px",
                   cursor: "pointer",
                   lineHeight: "1"
@@ -59,16 +59,16 @@ export function EngineModal() {
             </div>
 
             <div>
-              <span style={{ fontSize: "11px", color: "#94a3b8", textTransform: "uppercase", fontWeight: "bold" }}>
+              <span style={{ fontSize: "11px", color: "var(--text-3)", textTransform: "uppercase", fontWeight: "bold" }}>
                 Active Model Tier & Engine
               </span>
               <div style={{
                 marginTop: "6px",
                 padding: "8px 12px",
-                backgroundColor: "#1e293b",
+                backgroundColor: "var(--surface-2)",
                 borderRadius: "6px",
-                border: "1px solid #0284c7",
-                color: "#38bdf8",
+                border: "1px solid var(--accent-hover)",
+                color: "var(--accent)",
                 fontWeight: "bold",
                 fontFamily: "monospace",
                 fontSize: "14px"
@@ -78,16 +78,16 @@ export function EngineModal() {
             </div>
 
             <div>
-              <span style={{ fontSize: "11px", color: "#f59e0b", textTransform: "uppercase", fontWeight: "bold" }}>
+              <span style={{ fontSize: "11px", color: "var(--warning)", textTransform: "uppercase", fontWeight: "bold" }}>
                 Synthesis Pipeline Architectural Context
               </span>
               <div style={{
                 marginTop: "6px",
                 padding: "12px",
-                backgroundColor: "#1e293b",
+                backgroundColor: "var(--surface-2)",
                 borderRadius: "6px",
-                border: "1px solid #334155",
-                color: "#cbd5e1",
+                border: "1px solid var(--border-strong)",
+                color: "var(--text-2)",
                 fontSize: "12px",
                 lineHeight: "1.6"
               }}>
@@ -100,7 +100,7 @@ export function EngineModal() {
                 <p style={{ margin: "0 0 8px 0" }}>
                   <strong>Local Knowledge Integration:</strong> Searches the indexed ChromaDB knowledge base (UI components, specifications, documents, and local SQL schemas) before invoking generative models, avoiding hallucination and promoting verified enterprise code.
                 </p>
-                <div style={{ borderTop: "1px dashed #334155", paddingTop: "8px", marginTop: "8px", color: "#38bdf8" }}>
+                <div style={{ borderTop: "1px dashed var(--border-strong)", paddingTop: "8px", marginTop: "8px", color: "var(--accent)" }}>
                   <strong>Active Rationale:</strong> {modelSelectionReason}
                 </div>
               </div>
@@ -110,8 +110,8 @@ export function EngineModal() {
               <button
                 onClick={() => setIsEngineModalOpen(false)}
                 style={{
-                  backgroundColor: "#0284c7",
-                  color: "#ffffff",
+                  backgroundColor: "var(--accent-hover)",
+                  color: "var(--on-accent)",
                   border: "none",
                   borderRadius: "6px",
                   padding: "8px 16px",

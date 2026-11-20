@@ -109,30 +109,30 @@ export function AnalysisView() {
                           {/* Accuracy Engine Status & Relevance Card */}
                           {irEvaluationResult && (
                             <div style={{
-                              background: "#1e293b",
-                              border: "1px solid #334155",
+                              background: "var(--surface-2)",
+                              border: "1px solid var(--border-strong)",
                               borderRadius: "8px",
                               padding: "16px"
                             }}>
-                              <h4 style={{ color: "#38bdf8", margin: "0 0 10px 0" }}>Accuracy & Match Telemetry</h4>
-                              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "10px", marginBottom: "12px" }}>
+                              <h4 style={{ color: "var(--accent)", margin: "0 0 10px 0" }}>Accuracy & Match Telemetry</h4>
+                              <div className="stat-grid-3">
                                 <div>
-                                  <span style={{ fontSize: "10.5px", color: "#94a3b8" }}>STATUS</span>
-                                  <div style={{ fontWeight: "bold", color: irEvaluationResult.status === "FULL_MATCH" ? "#34d399" : "#f59e0b" }}>{irEvaluationResult.status}</div>
+                                  <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>STATUS</span>
+                                  <div style={{ fontWeight: "bold", color: irEvaluationResult.status === "FULL_MATCH" ? "var(--success)" : "var(--warning)" }}>{irEvaluationResult.status}</div>
                                 </div>
                                 <div>
-                                  <span style={{ fontSize: "10.5px", color: "#94a3b8" }}>RELEVANCE SCORE</span>
-                                  <div style={{ fontWeight: "bold", color: "#38bdf8" }}>{Math.round(irEvaluationResult.relevance * 100)}%</div>
+                                  <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>RELEVANCE SCORE</span>
+                                  <div style={{ fontWeight: "bold", color: "var(--accent)" }}>{Math.round(irEvaluationResult.relevance * 100)}%</div>
                                 </div>
                                 <div>
-                                  <span style={{ fontSize: "10.5px", color: "#94a3b8" }}>COVERAGE SCORE</span>
-                                  <div style={{ fontWeight: "bold", color: "#38bdf8" }}>{Math.round(irEvaluationResult.coverage * 100)}%</div>
+                                  <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>COVERAGE SCORE</span>
+                                  <div style={{ fontWeight: "bold", color: "var(--accent)" }}>{Math.round(irEvaluationResult.coverage * 100)}%</div>
                                 </div>
                               </div>
                               {irEvaluationResult.unresolved && irEvaluationResult.unresolved.length > 0 && (
-                                <div style={{ borderTop: "1px dashed #334155", paddingTop: "8px" }}>
-                                  <span style={{ fontSize: "10px", color: "#f87171", fontWeight: "bold" }}>UNRESOLVED REQUIREMENTS:</span>
-                                  <ul style={{ margin: "4px 0 0 16px", padding: 0, fontSize: "11px", color: "#cbd5e1" }}>
+                                <div style={{ borderTop: "1px dashed var(--border-strong)", paddingTop: "8px" }}>
+                                  <span style={{ fontSize: "10px", color: "var(--danger)", fontWeight: "bold" }}>UNRESOLVED REQUIREMENTS:</span>
+                                  <ul style={{ margin: "4px 0 0 16px", padding: 0, fontSize: "11px", color: "var(--text-2)" }}>
                                     {irEvaluationResult.unresolved.map((u, i) => <li key={i}>{u}</li>)}
                                   </ul>
                                 </div>
@@ -143,20 +143,20 @@ export function AnalysisView() {
                           {/* Visual Match Quality Ring */}
                           {clipSimilarity !== null && (
                             <div className="visual-alignment-metrics" style={{
-                              background: "#1e293b",
-                              border: "1px solid #334155",
+                              background: "var(--surface-2)",
+                              border: "1px solid var(--border-strong)",
                               borderRadius: "8px",
                               padding: "20px",
                               textAlign: "center"
                             }}>
-                              <h3 style={{ margin: "0 0 10px 0", color: "#f8fafc", fontSize: "16px" }}>Reconstruction Quality</h3>
+                              <h3 style={{ margin: "0 0 10px 0", color: "var(--text)", fontSize: "16px" }}>Reconstruction Quality</h3>
                               <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "15px" }}>
                                 <div className="progress-circle-indicator" style={{
                                   position: "relative",
                                   width: "120px",
                                   height: "120px",
                                   borderRadius: "50%",
-                                  background: `conic-gradient(#10b981 ${clipSimilarity * 3.6}deg, #334155 0deg)`,
+                                  background: `conic-gradient(var(--success) ${clipSimilarity * 3.6}deg, var(--border-strong) 0deg)`,
                                   display: "flex",
                                   alignItems: "center",
                                   justifyContent: "center"
@@ -165,20 +165,20 @@ export function AnalysisView() {
                                     width: "100px",
                                     height: "100px",
                                     borderRadius: "50%",
-                                    background: "#1e293b",
+                                    background: "var(--surface-2)",
                                     display: "flex",
                                     alignItems: "center",
                                     justifyContent: "center",
                                     flexDirection: "column"
                                   }}>
-                                    <span style={{ color: "#34d399", fontSize: "24px", fontWeight: "bold" }}>{clipSimilarity}%</span>
-                                    <span style={{ color: "#94a3b8", fontSize: "9px", textTransform: "uppercase" }}>Visual Match</span>
+                                    <span style={{ color: "var(--success)", fontSize: "24px", fontWeight: "bold" }}>{clipSimilarity}%</span>
+                                    <span style={{ color: "var(--text-3)", fontSize: "9px", textTransform: "uppercase" }}>Visual Match</span>
                                   </div>
                                 </div>
                                
                                 <div style={{ textAlign: "left" }}>
-                                  <h4 style={{ color: "#38bdf8", margin: "0 0 5px 0" }}>Semantic Visual Verification</h4>
-                                  <p style={{ color: "#94a3b8", fontSize: "12px", margin: "0", maxWidth: "400px" }}>
+                                  <h4 style={{ color: "var(--accent)", margin: "0 0 5px 0" }}>Semantic Visual Verification</h4>
+                                  <p style={{ color: "var(--text-3)", fontSize: "12px", margin: "0", maxWidth: "400px" }}>
                                     Evaluates structural similarities and color themes between original source inputs and compiled HTML outputs.
                                   </p>
                                 </div>
@@ -188,31 +188,27 @@ export function AnalysisView() {
 
                           {/* Render Visual Comparison Side-by-Side */}
                           {htmlRenderPreview && imagePreview && (
-                            <div className="visual-side-by-side" style={{
-                              display: "grid",
-                              gridTemplateColumns: "1fr 1fr",
-                              gap: "15px",
-                            }}>
-                              <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "8px", padding: "10px" }}>
-                                <h4 style={{ color: "#94a3b8", margin: "0 0 8px 0", textAlign: "center", fontSize: "12px" }}>ORIGINAL INPUT VIEW</h4>
+                            <div className="visual-side-by-side">
+                              <div style={{ background: "var(--surface-2)", border: "1px solid var(--border-strong)", borderRadius: "8px", padding: "10px" }}>
+                                <h4 style={{ color: "var(--text-3)", margin: "0 0 8px 0", textAlign: "center", fontSize: "12px" }}>ORIGINAL INPUT VIEW</h4>
                                 <img src={imagePreview} alt="Original input mockup" style={{ width: "100%", height: "auto", maxHeight: "400px", objectFit: "contain", borderRadius: "4px" }} />
                               </div>
                              
-                              <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "8px", padding: "10px" }}>
-                                <h4 style={{ color: "#94a3b8", margin: "0 0 8px 0", textAlign: "center", fontSize: "12px" }}>RENDERED MOCKUP</h4>
+                              <div style={{ background: "var(--surface-2)", border: "1px solid var(--border-strong)", borderRadius: "8px", padding: "10px" }}>
+                                <h4 style={{ color: "var(--text-3)", margin: "0 0 8px 0", textAlign: "center", fontSize: "12px" }}>RENDERED MOCKUP</h4>
                                 <img src={htmlRenderPreview} alt="Rendered preview mockup" style={{ width: "100%", height: "auto", maxHeight: "400px", objectFit: "contain", borderRadius: "4px" }} />
                               </div>
                             </div>
                           )}
 
                           <div className="similarity-card" style={{ width: "100%" }}>
-                            <h3 style={{ marginBottom: "15px", color: "#f8fafc", fontSize: "14px" }}>Design Matching & Retrieval Log</h3>
+                            <h3 style={{ marginBottom: "15px", color: "var(--text)", fontSize: "14px" }}>Design Matching & Retrieval Log</h3>
                             <pre style={{
-                              backgroundColor: "#0f172a",
+                              backgroundColor: "var(--surface)",
                               padding: "15px",
                               borderRadius: "6px",
-                              border: "1px solid #334155",
-                              color: "#38bdf8",
+                              border: "1px solid var(--border-strong)",
+                              color: "var(--accent)",
                               fontFamily: "monospace",
                               fontSize: "12px",
                               lineHeight: "1.5",

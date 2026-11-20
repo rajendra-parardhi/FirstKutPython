@@ -37,7 +37,7 @@ export function ScoreCard({ issueKey }) {
     issue.score <= 2 ? ["Needs Attention", "bad"] : issue.score === 3 ? ["Average", "warn"] : ["Healthy", "good"];
   const issuesFound = parts.reduce((a, p) => a + (p[1] < p[2] ? 1 : 0), 0);
   const circ = 2 * Math.PI * 42;
-  const gaugeColor = issue.score <= 2 ? "#E5484D" : issue.score === 3 ? "#DE8A00" : "#12A150";
+  const gaugeColor = issue.score <= 2 ? "var(--danger)" : issue.score === 3 ? "var(--warning-text)" : "var(--success)";
 
   return (
     <Sheet
@@ -62,7 +62,7 @@ export function ScoreCard({ issueKey }) {
       <div className="score-top">
         <div className="gauge">
           <svg width="96" height="96">
-            <circle cx="48" cy="48" r="42" fill="none" stroke="#ECEEF8" strokeWidth="10" />
+            <circle cx="48" cy="48" r="42" fill="none" stroke="var(--neutral-soft)" strokeWidth="10" />
             <circle
               cx="48"
               cy="48"

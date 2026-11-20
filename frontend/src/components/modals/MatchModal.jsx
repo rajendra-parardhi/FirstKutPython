@@ -14,7 +14,7 @@ export function MatchModal() {
             left: 0,
             width: "100vw",
             height: "100vh",
-            backgroundColor: "rgba(0, 0, 0, 0.75)",
+            backgroundColor: "var(--overlay)",
             backdropFilter: "blur(4px)",
             display: "flex",
             justifyContent: "center",
@@ -24,21 +24,21 @@ export function MatchModal() {
         >
           <div
             style={{
-              backgroundColor: "#0f172a",
-              border: "1px solid #38bdf8",
+              backgroundColor: "var(--surface)",
+              border: "1px solid var(--accent)",
               borderRadius: "10px",
               width: "500px",
               maxWidth: "92vw",
               padding: "24px",
-              boxShadow: "0 20px 45px rgba(0, 0, 0, 0.8)",
-              color: "#f8fafc"
+              boxShadow: "var(--shadow-3)",
+              color: "var(--text)"
             }}
           >
-            <h3 style={{ margin: "0 0 12px 0", color: "#f59e0b", fontSize: "16px" }}>
+            <h3 style={{ margin: "0 0 12px 0", color: "var(--warning)", fontSize: "16px" }}>
               ⚠️ Insufficient Retrieval Coverage
             </h3>
            
-            <p style={{ fontSize: "13px", lineHeight: "1.5", color: "#cbd5e1" }}>
+            <p style={{ fontSize: "13px", lineHeight: "1.5", color: "var(--text-2)" }}>
               The Knowledge Repo does not contain enough matching evidence for this request.
               <br /><br />
               <strong>Status:</strong> {irEvaluationResult?.status}
@@ -52,9 +52,9 @@ export function MatchModal() {
               <button
                 onClick={handleDecisionContinueAi}
                 style={{
-                  background: "#334155",
+                  background: "var(--border-strong)",
                   border: "none",
-                  color: "#cbd5e1",
+                  color: "var(--text-2)",
                   borderRadius: "6px",
                   padding: "9px 15px",
                   fontSize: "12px",
@@ -68,9 +68,9 @@ export function MatchModal() {
               <button
                 onClick={handleDecisionEnrichRepo}
                 style={{
-                  background: "#0284c7",
+                  background: "var(--accent-hover)",
                   border: "none",
-                  color: "#ffffff",
+                  color: "var(--on-accent)",
                   borderRadius: "6px",
                   padding: "9px 15px",
                   fontSize: "12px",

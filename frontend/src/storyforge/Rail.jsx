@@ -15,7 +15,7 @@ export function Rail() {
           onClick={() => go(m.id)}
         >
           <span className="ico">{m.ico}</span>
-          {m.label}
+          <span className="lbl">{m.label}</span>
           <span className="badge">{db[m.id].length}</span>
         </div>
       ))}
@@ -24,19 +24,20 @@ export function Rail() {
       <div
         className={"rail-item" + (moduleName === "figma" ? " on" : "")}
         onClick={() => go("figma")}
+        title="Design Import"
       >
         <span className="ico">⬚</span>
-        Design Import
+        <span className="lbl">Design Import</span>
       </div>
 
       <div className="grp">Library</div>
-      <div className="rail-item" onClick={() => openModal({ type: "templates" })}>
+      <div className="rail-item" onClick={() => openModal({ type: "templates" })} title="Template Library">
         <span className="ico">⌘</span>
-        Template Library
+        <span className="lbl">Template Library</span>
       </div>
-      <div className="rail-item" onClick={() => openModal({ type: "connections" })}>
+      <div className="rail-item" onClick={() => openModal({ type: "connections" })} title="Connections">
         <span className="ico">⚙</span>
-        Connections
+        <span className="lbl">Connections</span>
         <span className="badge">2</span>
       </div>
     </nav>

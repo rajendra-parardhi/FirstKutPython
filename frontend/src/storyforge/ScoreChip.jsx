@@ -14,7 +14,7 @@ export function ScoreChip({ issue }) {
         title="Open scorecard"
       >
         <svg className="ring" viewBox="0 0 36 36">
-          <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(0,0,0,.12)" strokeWidth="5" />
+          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--neutral-border)" strokeWidth="5" />
           <circle
             cx="18"
             cy="18"

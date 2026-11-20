@@ -95,6 +95,7 @@ export function FinderTable() {
         </div>
 
         {list.length ? (
+          <div className="tbl-scroll">
           <table className="grid">
             <thead>
               <tr>
@@ -201,6 +202,7 @@ export function FinderTable() {
               ))}
             </tbody>
           </table>
+          </div>
         ) : (
           <div className="center-state">
             <b>No issues match this query</b>

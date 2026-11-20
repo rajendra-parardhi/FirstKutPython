@@ -37,17 +37,17 @@ export function StepDraft({ kind, issue, data, loadingText, toggleGen, expandGen
           className="score-top"
           style={{
             background: "var(--good-soft)",
-            border: "1px solid #BFE8D0",
+            border: "1px solid var(--success-border)",
             borderRadius: 12,
             padding: "13px 15px",
           }}
         >
           <div className="metric" style={{ border: 0 }}>
-            <b style={{ color: "#0C7A3E" }}>5/5</b>
+            <b style={{ color: "var(--success-text)" }}>5/5</b>
             <span>Draft Health Score</span>
           </div>
           <div className="metric" style={{ border: 0 }}>
-            <b style={{ color: "#0C7A3E" }}>✔ 0</b>
+            <b style={{ color: "var(--success-text)" }}>✔ 0</b>
             <span>Issues found</span>
           </div>
           <div className="metric" style={{ border: 0 }}>

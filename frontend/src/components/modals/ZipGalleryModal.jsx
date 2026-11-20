@@ -24,7 +24,7 @@ export function ZipGalleryModal() {
             left: 0,
             width: "100vw",
             height: "100vh",
-            backgroundColor: "rgba(0, 0, 0, 0.82)",
+            backgroundColor: "var(--overlay)",
             backdropFilter: "blur(6px)",
             display: "flex",
             justifyContent: "center",
@@ -35,35 +35,35 @@ export function ZipGalleryModal() {
         >
           <div
             style={{
-              backgroundColor: "#0f172a",
-              border: "1px solid #38bdf8",
+              backgroundColor: "var(--surface)",
+              border: "1px solid var(--accent)",
               borderRadius: "12px",
               width: "880px",
               maxWidth: "94vw",
               height: "82vh",
               padding: "20px",
-              boxShadow: "0 25px 50px rgba(0, 0, 0, 0.8)",
+              boxShadow: "var(--shadow-3)",
               display: "flex",
               flexDirection: "column",
               gap: "14px",
-              color: "#f8fafc",
+              color: "var(--text)",
               overflow: "hidden"
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #334155", paddingBottom: "12px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--border-strong)", paddingBottom: "12px" }}>
               <div>
-                <h3 style={{ margin: 0, color: "#38bdf8", fontSize: "17px", display: "flex", alignItems: "center", gap: "8px" }}>
+                <h3 style={{ margin: 0, color: "var(--accent)", fontSize: "17px", display: "flex", alignItems: "center", gap: "8px" }}>
                   <span></span> Select UI Mockup from ZIP Archive
                 </h3>
-                <span style={{ fontSize: "12px", color: "#94a3b8", marginTop: "3px", display: "block" }}>
+                <span style={{ fontSize: "12px", color: "var(--text-3)", marginTop: "3px", display: "block" }}>
                   Archive: <strong>{zipFileName}</strong> • Found <strong>{zipImages.length}</strong> image screens
                 </span>
               </div>
               <button
                 onClick={() => setIsZipModalOpen(false)}
-                style={{ background: "transparent", border: "none", color: "#94a3b8", fontSize: "20px", cursor: "pointer" }}
+                style={{ background: "transparent", border: "none", color: "var(--text-3)", fontSize: "20px", cursor: "pointer" }}
               >
                 ✕
               </button>
@@ -80,14 +80,14 @@ export function ZipGalleryModal() {
                   flex: 1,
                   padding: "8px 12px",
                   borderRadius: "6px",
-                  border: "1px solid #334155",
-                  background: "#020617",
-                  color: "#f8fafc",
+                  border: "1px solid var(--border-strong)",
+                  background: "var(--bg)",
+                  color: "var(--text)",
                   fontSize: "12.5px",
                   outline: "none"
                 }}
               />
-              <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+              <span style={{ fontSize: "11.5px", color: "var(--text-3)" }}>
                 Showing {filteredZipImages.length} of {zipImages.length}
               </span>
             </div>
@@ -112,23 +112,23 @@ export function ZipGalleryModal() {
                     key={idx}
                     onClick={() => handleSelectImageFromZip(imgItem)}
                     style={{
-                      backgroundColor: isSelected ? "#0369a130" : "#1e293b",
-                      border: isSelected ? "2px solid #38bdf8" : "1px solid #334155",
+                      backgroundColor: isSelected ? "var(--accent-strong)30" : "var(--surface-2)",
+                      border: isSelected ? "2px solid var(--accent)" : "1px solid var(--border-strong)",
                       borderRadius: "8px",
                       padding: "10px",
                       cursor: "pointer",
                       display: "flex",
                       flexDirection: "column",
                       gap: "8px",
-                      boxShadow: isSelected ? "0 0 12px rgba(56, 189, 248, 0.35)" : "0 4px 10px rgba(0,0,0,0.3)",
+                      boxShadow: isSelected ? "0 0 12px var(--accent-border)" : "var(--shadow-1)",
                       transition: "transform 0.15s ease, border-color 0.15s ease"
                     }}
                     onMouseEnter={(e) => {
-                      if (!isSelected) e.currentTarget.style.borderColor = "#38bdf8";
+                      if (!isSelected) e.currentTarget.style.borderColor = "var(--accent)";
                       e.currentTarget.style.transform = "translateY(-2px)";
                     }}
                     onMouseLeave={(e) => {
-                      if (!isSelected) e.currentTarget.style.borderColor = "#334155";
+                      if (!isSelected) e.currentTarget.style.borderColor = "var(--border-strong)";
                       e.currentTarget.style.transform = "translateY(0)";
                     }}
                   >
@@ -137,7 +137,7 @@ export function ZipGalleryModal() {
                       style={{
                         width: "100%",
                         height: "135px",
-                        background: "#0b1329",
+                        background: "var(--bg)",
                         borderRadius: "5px",
                         display: "flex",
                         alignItems: "center",
@@ -156,8 +156,8 @@ export function ZipGalleryModal() {
                           position: "absolute",
                           top: "6px",
                           right: "6px",
-                          background: "#0284c7",
-                          color: "#fff",
+                          background: "var(--accent-hover)",
+                          color: "var(--on-accent)",
                           fontSize: "10px",
                           fontWeight: "bold",
                           padding: "2px 6px",
@@ -169,16 +169,16 @@ export function ZipGalleryModal() {
                     </div>
 
                     {/* Meta: File Name */}
-                    <div style={{ fontSize: "12px", color: "#f8fafc", fontWeight: "600", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={imgItem.name}>
+                    <div style={{ fontSize: "12px", color: "var(--text)", fontWeight: "600", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={imgItem.name}>
                       {imgItem.name}
                     </div>
 
                     {/* Meta: Dimensions & File Size */}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px", color: "#94a3b8" }}>
-                      <span style={{ background: "#0f172a", padding: "2px 5px", borderRadius: "3px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px", color: "var(--text-3)" }}>
+                      <span style={{ background: "var(--surface)", padding: "2px 5px", borderRadius: "3px" }}>
                         {imgItem.dimensions}
                       </span>
-                      <span style={{ color: "#38bdf8", fontWeight: "600" }}>
+                      <span style={{ color: "var(--accent)", fontWeight: "600" }}>
                         {imgItem.sizeFormatted}
                       </span>
                     </div>
@@ -192,8 +192,8 @@ export function ZipGalleryModal() {
                       style={{
                         width: "100%",
                         padding: "6px",
-                        background: isSelected ? "#0284c7" : "#334155",
-                        color: "#ffffff",
+                        background: isSelected ? "var(--accent-hover)" : "var(--border-strong)",
+                        color: "var(--on-accent)",
                         border: "none",
                         borderRadius: "4px",
                         fontSize: "11px",
@@ -210,17 +210,17 @@ export function ZipGalleryModal() {
             </div>
 
             {/* Modal Footer */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid #334155", paddingTop: "12px" }}>
-              <span style={{ fontSize: "12px", color: "#94a3b8" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border-strong)", paddingTop: "12px" }}>
+              <span style={{ fontSize: "12px", color: "var(--text-3)" }}>
                  Click any screen above to load it into the engine preview.
               </span>
               <button
                 type="button"
                 onClick={() => setIsZipModalOpen(false)}
                 style={{
-                  background: "#334155",
+                  background: "var(--border-strong)",
                   border: "none",
-                  color: "#f8fafc",
+                  color: "var(--text)",
                   padding: "7px 16px",
                   borderRadius: "5px",
                   cursor: "pointer",

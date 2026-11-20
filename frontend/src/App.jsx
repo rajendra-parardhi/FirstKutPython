@@ -905,7 +905,7 @@ function App() {
             WORKSPACE 1: IMAGE (SCREENSHOT) TO CODE PIPELINE
             ======================================================= */}
         {(workspace === "image" || workspace === "screenshot") && (
-          <main className="workspace-grid" style={{ gridTemplateColumns: "420px 1fr" }}>
+          <main className="workspace-grid">
          
             {/* LEFT CONTROL PANEL */}
             <ControlPanel />

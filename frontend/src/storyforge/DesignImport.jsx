@@ -174,7 +174,7 @@ export function DesignImport() {
             <p>Pick the frames that should become Jira Stories. Multi-select.</p>
           </div>
           <div className="actions">
-            <span className="chip" style={{ background: "var(--accent-soft)", color: "#4A40C7" }}>
+            <span className="chip" style={{ background: "var(--accent-soft)", color: "var(--accent-strong)" }}>
               {flow.sel.size} selected
             </span>
             <button
@@ -276,9 +276,9 @@ export function DesignImport() {
               <span
                 className="tg"
                 style={{
-                  border: "1px solid #BFE8D0",
-                  background: "#fff",
-                  color: "#0C7A3E",
+                  border: "1px solid var(--success-border)",
+                  background: "var(--surface)",
+                  color: "var(--success-text)",
                   borderRadius: "20px",
                   fontSize: "11.5px",
                   fontWeight: "700",

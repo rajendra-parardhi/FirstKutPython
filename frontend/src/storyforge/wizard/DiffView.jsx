@@ -13,8 +13,7 @@ export function DiffView({ name, cur, inc, mode }) {
         <span className="chip-delta">{scoreDelta(name)}</span>
       </div>
       <div
-        className="diff-grid"
-        style={{ gridTemplateColumns: side ? "1fr 1fr" : "1fr" }}
+        className={side ? "diff-grid" : "diff-grid single"}
       >
         <div className="diff-col cur">
           <h4>
