@@ -1,3 +1,4 @@
+import StoryForge from "./StoryForge";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import axios from "axios";
 import JSZip from "jszip";
@@ -849,8 +850,9 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setWorkspace("jira");
                   setIsConnectorsOpen(false);
-                  window.open("/typ.html", "_blank"); 
+
                 }}
                 style={{
                   display: "flex",
@@ -2325,161 +2327,7 @@ function App() {
       {/* =======================================================
           WORKSPACE 3: JIRA CONNECTOR WORKSPACE
           ======================================================= */}
-      {workspace === "jira" && (
-        <div style={{ padding: "30px", height: "calc(100vh - 80px)", overflowY: "auto", background: "#0b1329" }}>
-          <div style={{ maxWidth: "880px", margin: "0 auto", background: "#0f172a", border: "1px solid #334155", borderRadius: "10px", padding: "28px", boxShadow: "0 10px 30px rgba(0,0,0,0.5)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", borderBottom: "1px solid #1e293b", paddingBottom: "16px", marginBottom: "20px" }}>
-              <span style={{ fontSize: "28px" }}>📋</span>
-              <div>
-                <h2 style={{ margin: 0, color: "#38bdf8", fontSize: "18px" }}>Atlassian Jira Connector</h2>
-                <p style={{ margin: "4px 0 0 0", color: "#94a3b8", fontSize: "12px" }}>
-                  Connect Jira Software Epics, Stories, and UI Acceptance Criteria directly into the Code Generation Pipeline.
-                </p>
-              </div>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "20px" }}>
-              <div>
-                <label style={{ display: "block", color: "#cbd5e1", fontSize: "12px", marginBottom: "6px" }}>Jira Domain / Host URL:</label>
-                <input
-                  type="text"
-                  placeholder="https://your-domain.atlassian.net"
-                  className="dashboard-input"
-                  style={{ width: "100%", padding: "10px", borderRadius: "6px", background: "#020617", border: "1px solid #334155", color: "#fff" }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: "block", color: "#cbd5e1", fontSize: "12px", marginBottom: "6px" }}>Issue Key or Board Filter:</label>
-                <input
-                  type="text"
-                  placeholder="e.g. PROJ-1024 or sprint=active"
-                  className="dashboard-input"
-                  style={{ width: "100%", padding: "10px", borderRadius: "6px", background: "#020617", border: "1px solid #334155", color: "#fff" }}
-                />
-              </div>
-            </div>
-
-            <div style={{ marginBottom: "20px" }}>
-              <label style={{ display: "block", color: "#cbd5e1", fontSize: "12px", marginBottom: "6px" }}>API Access Token / Service Credential:</label>
-              <input
-                type="password"
-                placeholder="Enter Jira Personal Access Token"
-                className="dashboard-input"
-                style={{ width: "100%", padding: "10px", borderRadius: "6px", background: "#020617", border: "1px solid #334155", color: "#fff" }}
-              />
-            </div>
-
-            <div style={{ background: "#111c38", border: "1px solid #1e293b", borderRadius: "6px", padding: "16px", marginBottom: "20px" }}>
-              <h4 style={{ margin: "0 0 8px 0", color: "#f59e0b", fontSize: "13px" }}>⚡ Jira Acceptance & Story Parser Features:</h4>
-              <ul style={{ margin: 0, paddingLeft: "18px", color: "#94a3b8", fontSize: "12px", lineHeight: "1.6" }}>
-                <li>Extract Gherkin user stories & acceptance criteria to enforce layout validation.</li>
-                <li>Link image designs to active Jira issues for automated compliance testing.</li>
-                <li>Direct pipeline sync back to Jira work tickets upon pull-request generation.</li>
-              </ul>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => alert("Jira connector configured. Ready for issue tracking synchronization.")}
-              style={{
-                background: "linear-gradient(135deg, #0284c7, #0369a1)",
-                color: "#ffffff",
-                border: "none",
-                borderRadius: "6px",
-                padding: "11px 20px",
-                fontSize: "13px",
-                fontWeight: "bold",
-                cursor: "pointer"
-              }}
-            >
-              Connect Jira Project
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* =======================================================
-          NON-BLOCKING MODAL: INSUFFICIENT RETRIEVAL COVERAGE
-          ======================================================= */}
-      {isMatchModalOpen && (
-        <div
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            width: "100vw",
-            height: "100vh",
-            backgroundColor: "rgba(0, 0, 0, 0.75)",
-            backdropFilter: "blur(4px)",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            zIndex: 10000
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: "#0f172a",
-              border: "1px solid #38bdf8",
-              borderRadius: "10px",
-              width: "500px",
-              maxWidth: "92vw",
-              padding: "24px",
-              boxShadow: "0 20px 45px rgba(0, 0, 0, 0.8)",
-              color: "#f8fafc"
-            }}
-          >
-            <h3 style={{ margin: "0 0 12px 0", color: "#f59e0b", fontSize: "16px" }}>
-              ⚠️ Insufficient Retrieval Coverage
-            </h3>
-           
-            <p style={{ fontSize: "13px", lineHeight: "1.5", color: "#cbd5e1" }}>
-              The Knowledge Repo does not contain enough matching evidence for this request.
-              <br /><br />
-              <strong>Status:</strong> {irEvaluationResult?.status}
-              <br />
-              <strong>Relevance Score:</strong> {Math.round((irEvaluationResult?.relevance || 0) * 100)}% | <strong>Coverage:</strong> {Math.round((irEvaluationResult?.coverage || 0) * 100)}%
-              <br /><br />
-              Would you like to build or enrich the Knowledge Repo before proceeding?
-            </p>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
-              <button
-                onClick={handleDecisionContinueAi}
-                style={{
-                  background: "#334155",
-                  border: "none",
-                  color: "#cbd5e1",
-                  borderRadius: "6px",
-                  padding: "9px 15px",
-                  fontSize: "12px",
-                  fontWeight: "bold",
-                  cursor: "pointer"
-                }}
-              >
-                No, Continue with AI
-              </button>
-
-              <button
-                onClick={handleDecisionEnrichRepo}
-                style={{
-                  background: "#0284c7",
-                  border: "none",
-                  color: "#ffffff",
-                  borderRadius: "6px",
-                  padding: "9px 15px",
-                  fontSize: "12px",
-                  fontWeight: "bold",
-                  cursor: "pointer"
-                }}
-              >
-                Yes, Build/Update Repo
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {workspace === "jira" && <StoryForge />}
 
       {/* =======================================================
           MODAL 1: INGESTED KNOWLEDGE BASE INSPECTOR
