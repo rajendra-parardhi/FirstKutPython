@@ -20,6 +20,16 @@ export function Rail() {
         </div>
       ))}
 
+      <div className="grp">New from scratch</div>
+      <div
+        className={"rail-item" + (moduleName === "intent" ? " on" : "")}
+        onClick={() => go("intent")}
+        title="Requirements Assistant"
+      >
+        <span className="ico">✦</span>
+        <span className="lbl">Requirements Assistant</span>
+      </div>
+
       <div className="grp">New from design</div>
       <div
         className={"rail-item" + (moduleName === "figma" ? " on" : "")}

@@ -7,6 +7,7 @@ import { TopBar } from "./TopBar";
 import { Rail } from "./Rail";
 import { FinderTable } from "./FinderTable";
 import { DesignImport } from "./DesignImport";
+import { RequirementsAssistant } from "./RequirementsAssistant";
 import { ConnectionsSheet, TemplatesSheet } from "./sheets";
 import { QueryBuilder } from "./QueryBuilder";
 import { ScoreCard } from "./ScoreCard";
@@ -205,7 +206,15 @@ export function StoryForgeApp() {
         <TopBar />
         <div className="shell">
           <Rail />
-          <main id="main">{moduleName === "figma" ? <DesignImport /> : <FinderTable />}</main>
+          <main id="main">
+            {moduleName === "intent" ? (
+              <RequirementsAssistant />
+            ) : moduleName === "figma" ? (
+              <DesignImport />
+            ) : (
+              <FinderTable />
+            )}
+          </main>
         </div>
 
         {modal ? (
