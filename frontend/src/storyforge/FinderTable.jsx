@@ -89,7 +89,7 @@ export function FinderTable() {
           ) : null}
           <div className="right">
             <span className="muted" style={{ fontSize: 12.5 }}>
-              {list.length} of {db[moduleName].length} issues · project <b>PAYOPS</b>
+              {list.length} of {db[moduleName].length} issues · project <b>{(jira && jira.projectKey) || "PAYOPS"}</b>
             </span>
           </div>
         </div>

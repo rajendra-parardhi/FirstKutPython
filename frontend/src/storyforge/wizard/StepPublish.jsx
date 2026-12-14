@@ -1,9 +1,11 @@
 import React, { useState } from "react";
 import { ASSIGNEES, fieldsFromIssue } from "../data";
+import { useSF } from "../SFCtx";
 import { DiffView } from "./DiffView";
 
 /* Wizard step 4 — assign & publish (diff review for polish, selection for decompose). */
 export function StepPublish({ kind, issue, data, patch, toggleGen, selectAllGen }) {
+  const { jira } = useSF();
   const [diffMode, setDiffMode] = useState("side");
 
   const assigneeRow = (
@@ -101,7 +103,7 @@ export function StepPublish({ kind, issue, data, patch, toggleGen, selectAllGen 
         </div>
         {assigneeRow}
         <div className="inline-note">
-          <b>Create in Jira</b> → POST /rest/api/3/issue (project PAYOPS, issuetype Epic).
+          <b>Create in Jira</b> → POST /rest/api/3/issue (project {(jira && jira.projectKey) || "PAYOPS"}, issuetype Epic).
         </div>
       </>
     );

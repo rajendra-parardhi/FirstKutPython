@@ -6,9 +6,17 @@ import { STATUSES, ASSIGNEES } from "./data";
 /* Query Builder — build a JQL query without writing JQL; preview updates live.
    (Real impl: GET /rest/api/3/search/jql) */
 export function QueryBuilder() {
-  const { moduleName, setFilters, setJql, closeModal, toast } = useSF();
+  const { moduleName, setFilters, setJql, closeModal, toast, jira, db } = useSF();
 
   const tName = moduleName === "epics" ? "Epic" : moduleName === "features" ? "Feature" : "Story";
+
+  /* Mock STATUSES plus whatever the live project actually reports, so live
+     workflows can filter on their real statuses (To Do, Done, ...). */
+  const statusOptions = useMemo(() => {
+    const seen = new Set(STATUSES);
+    (db[moduleName] || []).forEach((i) => i.status && seen.add(i.status));
+    return [...seen];
+  }, [db, moduleName]);
 
   const [status, setStatus] = useState("");
   const [assignee, setAssignee] = useState("");
@@ -17,14 +25,15 @@ export function QueryBuilder() {
   const [board, setBoard] = useState("");
 
   const jql = useMemo(() => {
-    let q = `project = PAYOPS AND issuetype = "${tName}"`;
+    const project = (jira && jira.projectKey) || "PAYOPS";
+    let q = `project = ${project} AND issuetype = "${tName}"`;
     if (status) q += ` AND status = "${status}"`;
     if (assignee) q += ` AND assignee = ${assignee === "Unassigned" ? "EMPTY" : `"${assignee}"`}`;
     const lb = labels.trim();
     if (lb) q += ` AND labels = "${lb}"`;
     if (updated && updated !== "None") q += ` AND updated >= "-7d"`;
     return q + " ORDER BY updated DESC";
-  }, [tName, status, assignee, labels, updated]);
+  }, [jira, tName, status, assignee, labels, updated]);
 
   const apply = () => {
     setFilters({ status, assignee });
@@ -72,7 +81,7 @@ export function QueryBuilder() {
           <label className="f">Status</label>
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">Any status</option>
-            {STATUSES.map((s) => (
+            {statusOptions.map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>

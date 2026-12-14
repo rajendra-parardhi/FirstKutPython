@@ -8,7 +8,7 @@ import { ScreenSvg } from "./ScreenSvg";
 
 /* [FEATURE 6] DESIGN IMPORT — Figma → Jira Stories (5-step in-page flow). */
 export function DesignImport() {
-  const { db, prependIssues, toast, go, live, refreshJira } = useSF();
+  const { db, prependIssues, toast, go, live, refreshJira, jira } = useSF();
 
   const [flow, setFlow] = useState({
     step: 1,
@@ -319,7 +319,9 @@ export function DesignImport() {
     body = (
       <div className="center-state">
         <div style={{ fontSize: 34 }}>✅</div>
-        <b>{flow.stories.length} Stories created in PAYOPS</b>
+        <b>
+          {flow.stories.length} Stories created in {(jira && jira.projectKey) || "PAYOPS"}
+        </b>
         Keys: {(flow.publishedKeys || []).join(", ")}
         <div className="inline-note">
           Each issue has the screen thumbnail attached, the Figma deep link in its description and the{" "}
