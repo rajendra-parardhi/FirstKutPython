@@ -61,7 +61,7 @@ export function StepDetails({ kind, issue, data, patch }) {
           Describe the requirement in plain language — the AI drafts a full Product Epic.
         </p>
         <label className="f">Issue type</label>
-        <input type="text" value="Epic" readOnly />
+        <input type="text" value="Epic" disabled title="This wizard always creates an Epic" />
         <label className="f">Your description / requirement *</label>
         <textarea
           placeholder="e.g. Create an epic for Payments Ops covering refund orchestration, chargeback rules and wallet sync"

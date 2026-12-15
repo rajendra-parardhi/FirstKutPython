@@ -7,6 +7,7 @@ server-side (backend/.env) exactly like the /figma-api proxy does for Figma.
 Endpoints (all require the x-api-key header when API_KEY is set):
 
   GET  /jira/status?test=1   mode/config + optional live auth check against Jira
+  POST /jira/config          save Jira/Figma credentials to backend/.env (live)
   GET  /jira/issues          JQL search, mapped + Health-Scored (module=all|epics|...)
   GET  /jira/issue/{key}     single issue incl. scorecard criteria breakdown
   POST /jira/ai/polish       Gemini refinement proposal (Feature 3 draft step)
@@ -512,6 +513,7 @@ def jira_status(test: int = 0, _=Depends(require_api_key)):
         "configured": cfg["configured"],
         "missing": cfg["missing"],
         "baseUrl": cfg["base"] or None,
+        "email": cfg["email"] or None,
         "projectKey": cfg["project"],
         "issuetypes": {
             "epic": cfg["type_epic"],
@@ -540,6 +542,83 @@ def jira_status(test: int = 0, _=Depends(require_api_key)):
         except httpx.HTTPError as exc:
             out["valid"] = False
             out["error"] = f"Cannot reach Jira: {exc}"
+    return out
+
+
+# ---------------------------------------------------------------------------
+# POST /jira/config — save credentials from the Connections sheet
+# ---------------------------------------------------------------------------
+
+
+class ConfigPayload(BaseModel):
+    jiraBaseUrl: Optional[str] = None
+    jiraEmail: Optional[str] = None
+    jiraApiToken: Optional[str] = None
+    jiraProjectKey: Optional[str] = None
+    figmaToken: Optional[str] = None
+    figmaFile: Optional[str] = None
+
+
+_ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+_CONFIG_KEYS = {
+    "jiraBaseUrl": "JIRA_BASE_URL",
+    "jiraEmail": "JIRA_EMAIL",
+    "jiraApiToken": "JIRA_API_TOKEN",
+    "jiraProjectKey": "JIRA_PROJECT_KEY",
+    "figmaToken": "FIGMA_TOKEN",
+    "figmaFile": "FIGMA_DEFAULT_FILE",
+}
+
+
+def _set_env(name: str, value: str) -> None:
+    """Apply a config change live (os.environ) and persist it to backend/.env.
+
+    Only the matching KEY= line is rewritten; every other line (other secrets
+    included) is preserved byte-for-byte. Empty values are never written.
+    """
+    value = value.strip()
+    if not value:
+        return
+    os.environ[name] = value
+    try:
+        with open(_ENV_FILE, "r", encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = []
+    out, replaced = [], False
+    for line in lines:
+        if line.split("=", 1)[0].strip() == name:
+            out.append(f"{name}={value}")
+            replaced = True
+        else:
+            out.append(line)
+    if not replaced:
+        if out and out[-1].strip():
+            out.append("")
+        out.append(f"{name}={value}")
+    try:
+        with open(_ENV_FILE, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(out) + "\n")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Applied in memory, but .env write failed: {exc}")
+
+
+@router.post("/jira/config")
+def jira_save_config(payload: ConfigPayload, _=Depends(require_api_key)):
+    """Write credentials from the Connections sheet to backend/.env + apply live.
+
+    Empty/None fields are ignored (never wipe an existing key). The response
+    mirrors GET /jira/status and never includes secret values.
+    """
+    saved = []
+    for attr, env_name in _CONFIG_KEYS.items():
+        val = getattr(payload, attr)
+        if val is not None and val.strip():
+            _set_env(env_name, val)
+            saved.append(env_name)
+    out = jira_status(0)
+    out["saved"] = saved
+    out["figmaConfigured"] = bool(_env("FIGMA_TOKEN"))
     return out
 
 

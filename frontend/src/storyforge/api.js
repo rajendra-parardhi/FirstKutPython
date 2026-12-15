@@ -46,6 +46,13 @@ export function jiraStatus(test = false) {
   return sfFetch(`/jira/status${test ? "?test=1" : ""}`);
 }
 
+/* POST /jira/config — persist credentials from the Connections sheet
+   (written to backend/.env server-side and applied live; secrets are
+   never echoed back) */
+export function jiraSaveConfig(cfg) {
+  return sfFetch("/jira/config", { method: "POST", body: cfg });
+}
+
 /* GET /jira/issues?module=all|epics|features|stories[&jql=][&status=][&assignee=] */
 export function jiraIssues({ module = "all", jql = "", status = "", assignee = "" } = {}) {
   return sfFetch(`/jira/issues${qs({ module, jql, status, assignee })}`);

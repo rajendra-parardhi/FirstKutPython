@@ -75,7 +75,7 @@ export function QueryBuilder() {
       <div className="row2">
         <div>
           <label className="f">Issue Type</label>
-          <input type="text" value={tName} readOnly />
+          <input type="text" value={tName} disabled title="Follows the finder you opened it from" />
         </div>
         <div>
           <label className="f">Status</label>

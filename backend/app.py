@@ -1556,6 +1556,8 @@ async def ingest_github_repo(payload: GitRepoPayload, _=Depends(require_api_key)
 @app.get("/figma-api/v1/files/{file_key}")
 async def proxy_figma_file(file_key: str, x_figma_token: Optional[str] = Header(None), _=Depends(require_api_key)):
     if not x_figma_token:
+        x_figma_token = os.environ.get("FIGMA_TOKEN", "").strip() or None
+    if not x_figma_token:
         raise HTTPException(status_code=400, detail="Missing X-Figma-Token header request parameter")
    
     max_retries = 4
@@ -1601,9 +1603,12 @@ async def extract_figma_assets(payload: AssetExtractionPayload, _=Depends(requir
             return {"status": "Success", "figmaJson": fig_json, "assets": [], "imageRefCount": 0}
            
         async with httpx.AsyncClient() as client:
+            figma_token = (payload.token or "").strip() or os.environ.get("FIGMA_TOKEN", "").strip()
+            if not figma_token:
+                raise HTTPException(status_code=400, detail="Missing Figma token (set it in Connections or pass token)")
             img_res = await client.get(
                 f"https://api.figma.com/v1/files/{payload.fileKey}/images",
-                headers={"X-Figma-Token": payload.token},
+                headers={"X-Figma-Token": figma_token},
                 timeout=20.0
             )
             if img_res.status_code != 200:

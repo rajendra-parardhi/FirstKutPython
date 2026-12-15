@@ -11,7 +11,12 @@ export function StepPublish({ kind, issue, data, patch, toggleGen, selectAllGen 
   const assigneeRow = (
     <>
       <label className="f">Project</label>
-      <input type="text" value="PAYOPS — Payments Operations" readOnly />
+      <input
+        type="text"
+        value={(jira && jira.projectKey) || "PAYOPS"}
+        disabled
+        title="Issues are created in the configured project (backend/.env JIRA_PROJECT_KEY)"
+      />
       <div className="row2">
         <div>
           <label className="f">
@@ -26,7 +31,7 @@ export function StepPublish({ kind, issue, data, patch, toggleGen, selectAllGen 
         </div>
         <div>
           <label className="f">Marker label</label>
-          <input type="text" value={data.label} readOnly />
+          <input type="text" value={data.label} disabled title="Read-only — applied to every created issue" />
         </div>
       </div>
     </>

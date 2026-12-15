@@ -1,16 +1,65 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useSF } from "./SFCtx";
 import { Sheet } from "./Sheet";
 import { TEMPLATES } from "./data";
-import { jiraStatus } from "./api";
+import { jiraStatus, jiraSaveConfig } from "./api";
 
-/* Connections dialog — shows the backend's real /jira/status (credentials are
-   configured in backend/.env and never reach the browser; the Test button
-   runs a live auth check server-side via ?test=1). */
+/* Connections dialog — editable credentials that POST /jira/config writes to
+   backend/.env (server-side only; secrets are never read back into the page).
+   The Test button runs a live auth check server-side via ?test=1. */
 export function ConnectionsSheet() {
   const { closeModal, toast, live, jira } = useSF();
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [lastTest, setLastTest] = useState(null);
+  const [form, setForm] = useState({
+    base: "",
+    email: "",
+    token: "",
+    project: "",
+    figmaToken: "",
+    figmaFile: "",
+  });
+
+  const cfg = lastTest || jira || {};
+  const upd = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  /* hydrate the form from the loaded status (never wipes what the user typed) */
+  useEffect(() => {
+    setForm((f) => ({
+      ...f,
+      base: f.base || cfg.baseUrl || "",
+      email: f.email || cfg.email || (cfg.who && cfg.who.email) || "",
+      project: f.project || cfg.projectKey || "",
+      figmaFile: f.figmaFile || "figma.com/file/SF-PAYOPS-Demo",
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfg.baseUrl, cfg.email, cfg.projectKey, cfg.who]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const out = await jiraSaveConfig({
+        jiraBaseUrl: form.base,
+        jiraEmail: form.email,
+        jiraApiToken: form.token,
+        jiraProjectKey: form.project,
+        figmaToken: form.figmaToken,
+        figmaFile: form.figmaFile,
+      });
+      setLastTest(out);
+      setForm((f) => ({ ...f, token: "", figmaToken: "" }));
+      toast(
+        "Connections saved",
+        `${(out.saved || []).length} key(s) written to backend/.env · applied live`,
+        "ok"
+      );
+    } catch (e) {
+      toast("Save failed", e.message, "err");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const test = async () => {
     setTesting(true);
@@ -31,9 +80,6 @@ export function ConnectionsSheet() {
     }
   };
 
-  const cfg = lastTest || jira || {};
-  const site = cfg.baseUrl || "— not configured (JIRA_BASE_URL)";
-  const email = (cfg.who && cfg.who.email) || (live ? "— run Test to verify (JIRA_EMAIL)" : "—");
   const mapped = cfg.fieldsMapped || {};
   const jiraPill = !live ? (
     <span className="pill warn" style={{ float: "right" }}>
@@ -52,11 +98,14 @@ export function ConnectionsSheet() {
   return (
     <Sheet
       title="Connections"
-      sub={live ? "credentials stored server-side (backend/.env) only" : "mock — no credentials are stored"}
+      sub={live ? "edit + Save → credentials stored server-side (backend/.env) only" : "mock — no credentials are stored"}
       foot={
         <>
           <button className="btn" type="button" onClick={closeModal}>
             Close
+          </button>
+          <button className="btn" type="button" disabled={saving || testing} onClick={save}>
+            {saving ? "Saving…" : "Save"}
           </button>
           <button className="btn primary" type="button" disabled={testing} onClick={test}>
             {testing ? "Testing…" : "Test connections"}
@@ -71,21 +120,45 @@ export function ConnectionsSheet() {
           <div className="row2" style={{ marginTop: 8 }}>
             <div>
               <label className="f" style={{ marginTop: 0 }}>Jira site URL</label>
-              <input type="text" value={site} readOnly />
+              <input
+                type="text"
+                value={form.base}
+                onChange={upd("base")}
+                placeholder="https://your-team.atlassian.net"
+                autoComplete="off"
+              />
             </div>
             <div>
               <label className="f" style={{ marginTop: 0 }}>Account email</label>
-              <input type="text" value={email} readOnly />
+              <input
+                type="text"
+                value={form.email}
+                onChange={upd("email")}
+                placeholder="you@example.com"
+                autoComplete="off"
+              />
             </div>
           </div>
           <div className="row2">
             <div>
               <label className="f">API token</label>
-              <input type="password" defaultValue="••••••••••••••••••••" readOnly />
+              <input
+                type="password"
+                value={form.token}
+                onChange={upd("token")}
+                placeholder={live ? "•••••••• (stored — type to replace)" : "API token"}
+                autoComplete="new-password"
+              />
             </div>
             <div>
               <label className="f">Project key allow-list</label>
-              <input type="text" value={cfg.projectKey || "—"} readOnly />
+              <input
+                type="text"
+                value={form.project}
+                onChange={upd("project")}
+                placeholder="SFJTEST"
+                autoComplete="off"
+              />
             </div>
           </div>
           <div className="inline-note">
@@ -122,15 +195,28 @@ export function ConnectionsSheet() {
           <div className="row2" style={{ marginTop: 8 }}>
             <div>
               <label className="f" style={{ marginTop: 0 }}>Personal access token</label>
-              <input type="password" defaultValue="••••••••••••••••" readOnly />
+              <input
+                type="password"
+                value={form.figmaToken}
+                onChange={upd("figmaToken")}
+                placeholder="•••••••• (stored — type to replace)"
+                autoComplete="new-password"
+              />
             </div>
             <div>
               <label className="f" style={{ marginTop: 0 }}>Default team file</label>
-              <input type="text" defaultValue="figma.com/file/SF-PAYOPS-Demo" readOnly />
+              <input
+                type="text"
+                value={form.figmaFile}
+                onChange={upd("figmaFile")}
+                placeholder="figma.com/file/..."
+                autoComplete="off"
+              />
             </div>
           </div>
           <div className="inline-note">
-            Real impl: <span className="mono">GET /v1/files/:key</span>,{" "}
+            Saved token is kept in <span className="mono">backend/.env</span> and used server-side as the
+            fallback for <span className="mono">GET /v1/files/:key</span>,{" "}
             <span className="mono">/v1/images/:key</span>, <span className="mono">/v1/comments/:key</span>.
           </div>
         </div>
