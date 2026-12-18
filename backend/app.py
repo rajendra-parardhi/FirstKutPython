@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -145,6 +146,11 @@ def _get_ocr():
     """
     global _rapid_ocr
     if _rapid_ocr is None:
+        # In production the package lives on the RunPod volume (installed with
+        # `pip install --target /data/pylibs`) so it survives container
+        # restarts; append it to sys.path rather than relying on env vars.
+        if os.path.isdir("/data/pylibs") and "/data/pylibs" not in sys.path:
+            sys.path.append("/data/pylibs")
         from rapidocr import RapidOCR
         _rapid_ocr = RapidOCR()
     return _rapid_ocr
@@ -320,6 +326,23 @@ def calculate_hybrid_similarity(new_ir, candidate_ir, new_img, candidate_img):
     return score * 100
 
 # --- ENHANCED IR EVALUATION & COVERAGE ENGINE ---
+def _component_html_usable(md) -> bool:
+    """True when a Knowledge-Repo component carries renderable HTML code.
+
+    The repo also holds entries written by failed runs (empty strings or
+    '<!-- Code synthesis failed ... -->' placeholders). Serving one of those
+    as a FULL_MATCH would hand the UI an empty page, so retrieval and the
+    stage-5 cache branch must skip them.
+    """
+    if not isinstance(md, dict):
+        return False
+    html = str(md.get('html_code') or '').strip()
+    if len(html) < 100:
+        return False
+    return not any(marker in html for marker in (
+        'Code synthesis failed', 'Failed to extract', 'synthesis offline'))
+
+
 def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) -> Dict[str, Any]:
     try:
         current_ir = json.loads(ui_json_str) if isinstance(ui_json_str, str) else ui_json_str
@@ -342,7 +365,7 @@ def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) 
             "summary": "Knowledge Repo has 0 indexed components."
         }
 
-    results = collection.query(query_embeddings=[query_emb.tolist()], n_results=1)
+    results = collection.query(query_embeddings=[query_emb.tolist()], n_results=min(5, count))
 
     if not results or not results.get('metadatas') or not results['metadatas'][0]:
         return {
@@ -354,8 +377,35 @@ def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) 
             "summary": "No matching candidate vectors found in Knowledge Repo."
         }
 
-    candidate = results['metadatas'][0][0]
-    distance = results.get('distances', [[0.2]])[0][0] if results.get('distances') else 0.2
+    metadatas = [m for m in results['metadatas'][0] if m]
+    raw_distances = results.get('distances') or [[]]
+    distances = raw_distances[0] if raw_distances and raw_distances[0] else [0.2] * len(metadatas)
+
+    if not metadatas:
+        return {
+            "relevance_score": 0.0,
+            "coverage_score": 0.0,
+            "classification": "NO_MATCH",
+            "candidate": None,
+            "unresolved_requirements": req_types,
+            "summary": "No candidate with usable metadata found in Knowledge Repo."
+        }
+
+    # Prefer the nearest component that has usable code (html + flutter),
+    # then one with usable html alone; fall back to the nearest hit so
+    # relevance/coverage stay honest (stage 5 then routes to Gemini).
+    candidate, distance = None, 0.2
+    for predicate in (
+        lambda md: _component_html_usable(md) and str(md.get('flutter_code') or '').strip(),
+        _component_html_usable,
+        lambda md: True,
+    ):
+        for md, dist in zip(metadatas, distances):
+            if predicate(md):
+                candidate, distance = md, float(dist)
+                break
+        if candidate is not None:
+            break
    
     # Normalized Cosine Relevance Score: [0.0 - 1.0]
     relevance_score = max(0.0, min(1.0, 1.0 - (float(distance) / 2.0)))
@@ -1124,7 +1174,7 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
 
         # --- STAGE 5: INTELLIGENT ORCHESTRATION & SYNTHESIS ---
         t_start = time.perf_counter()
-        if match_status == "FULL_MATCH" and candidate and not force_ai:
+        if match_status == "FULL_MATCH" and candidate and not force_ai and _component_html_usable(candidate):
             flutter = candidate.get("flutter_code", "")
             html = candidate.get("html_code", "")
             model_used = "Knowledge-Repo-VectorDB"
