@@ -64,7 +64,6 @@ except RuntimeError as re_err:
     raise re_err
 
 import faiss
-from rapidocr import RapidOCR
 from sentence_transformers import SentenceTransformer
 from segment_anything import sam_model_registry, SamAutomaticMaskGenerator
 
@@ -135,7 +134,20 @@ if GEMINI_AVAILABLE and GEMINI_API_KEY:
 
 # Initialize Vision & OCR Models
 print(f"--- System Initializing Backend on {DEVICE} ---")
-rapid_ocr = RapidOCR()
+_rapid_ocr = None
+
+def _get_ocr():
+    """Lazily initialize RapidOCR.
+
+    rapidocr is an optional dependency (not installed in the backend image),
+    so it must not be imported at module load — a missing package would take
+    the whole API down. OCR endpoints fail individually until it is installed.
+    """
+    global _rapid_ocr
+    if _rapid_ocr is None:
+        from rapidocr import RapidOCR
+        _rapid_ocr = RapidOCR()
+    return _rapid_ocr
 
 # Load segment anything model
 model_type = "vit_b"
@@ -415,7 +427,7 @@ def step_2_ocr(masks, ocr_img):
         return [], [], "No OCR image found."
        
     ocr_img_np = np.array(ocr_img)
-    result = rapid_ocr(ocr_img_np)
+    result = _get_ocr()(ocr_img_np)
    
     assigned_text_objects = [[] for _ in range(len(masks))]
    
