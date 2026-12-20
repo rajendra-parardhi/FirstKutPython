@@ -213,3 +213,9 @@ marimo/_lsp/
 
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
+
+# Generated pipeline outputs -- produced at runtime, not source (new files only;
+# already-tracked copies stay in history)
+ui_html/build_*.html
+ui_images/ui_*.png
+ui_images_flutter_code/build_*.dart
