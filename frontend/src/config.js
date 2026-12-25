@@ -153,6 +153,26 @@ export async function checkHealth() {
   }
 }
 
+// ── T7 model settings ────────────────────────────────────────────────────────
+export async function fetchModelSettings() {
+  const res = await axios.get(`${API}/api/settings/model`, { headers: apiHeaders(), timeout: 15000 });
+  return res.data;
+}
+
+export async function saveModelSettings({ codeModel, provider = "gemini" }) {
+  const res = await axios.put(
+    `${API}/api/settings/model`,
+    { code_model: codeModel, provider },
+    { headers: apiHeaders(), timeout: 15000 },
+  );
+  return res.data;
+}
+
+export async function resetModelSettings() {
+  const res = await axios.delete(`${API}/api/settings/model`, { headers: apiHeaders(), timeout: 15000 });
+  return res.data;
+}
+
 // ── T6 knowledge base query ─────────────────────────────────────────────────
 export async function searchKb({ query, collection = "documents_kb", topK = 5 }) {
   const res = await axios.post(

@@ -15,6 +15,7 @@ import { ZipGalleryModal } from "./components/modals/ZipGalleryModal";
 import { MatchModal } from "./components/modals/MatchModal";
 import { KnowledgeBaseModal } from "./components/modals/KnowledgeBaseModal";
 import { EngineModal } from "./components/modals/EngineModal";
+import { ModelSettingsModal } from "./components/modals/ModelSettingsModal";
 import { FigmaWorkspace } from "./components/workspaces/FigmaWorkspace";
 import { StoryForgeApp } from "./storyforge/StoryForgeApp";
 
@@ -74,6 +75,7 @@ function App() {
     isZipModalOpen,
     isMatchModalOpen,
     isEngineModalOpen,
+    isModelSettingsOpen,
     toast,
     showToast,
     setIsMatchModalOpen,
@@ -572,6 +574,13 @@ function App() {
             ======================================================= */}
         {isEngineModalOpen && (
           <EngineModal />
+        )}
+
+        {/* =======================================================
+            MODAL 3: MODEL SETTINGS (T7 runtime provider/model config)
+            ======================================================= */}
+        {isModelSettingsOpen && (
+          <ModelSettingsModal />
         )}
 
         {/* Non-blocking toast (replaces blocking alert() calls) */}

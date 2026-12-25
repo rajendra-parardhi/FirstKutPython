@@ -105,6 +105,83 @@ PIPELINE_STAGES = [
     "Promotion Governance",
 ]
 
+# ── T7: runtime model settings ───────────────────────────────────────────────
+# Persisted in DATA_DIR/settings.json (gitignored locally; /data on the pod) with
+# the env var (GEMINI_MODEL / CODE_MODEL) as fallback. Keys never leave the server.
+SETTINGS_FILE = DATA_DIR / "settings.json"
+SETTINGS_LOCK = threading.RLock()
+MODEL_PROVIDER = "gemini"
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,79}$")
+SUGGESTED_MODELS = list(dict.fromkeys([
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-2.0-flash",
+    CODE_MODEL,
+]))
+
+
+def _read_settings() -> dict:
+    try:
+        if SETTINGS_FILE.exists():
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception as err:
+        print(f"WARNING: could not read settings file: {err}")
+    return {}
+
+
+def _write_settings(data: dict) -> None:
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, SETTINGS_FILE)
+
+
+def _normalize_model_id(value) -> Optional[str]:
+    if value is None:
+        return None
+    model = str(value).strip()
+    if model.startswith("models/"):
+        model = model[len("models/"):]
+    return model
+
+
+def _valid_model_id(model: Optional[str]) -> bool:
+    return bool(model and MODEL_ID_RE.match(model) and model.lower().startswith("gemini"))
+
+
+def get_code_model() -> str:
+    """Active compile model: saved override if valid, otherwise env default."""
+    with SETTINGS_LOCK:
+        saved = _normalize_model_id(_read_settings().get("code_model"))
+    return saved if _valid_model_id(saved) else CODE_MODEL
+
+
+def get_model_settings() -> dict:
+    with SETTINGS_LOCK:
+        data = _read_settings()
+    saved = _normalize_model_id(data.get("code_model"))
+    override = saved if _valid_model_id(saved) else None
+    models = list(dict.fromkeys(
+        ([override] if override else []) + SUGGESTED_MODELS + [CODE_MODEL]
+    ))
+    return {
+        "provider": MODEL_PROVIDER,
+        "code_model": override or CODE_MODEL,
+        "env_default": CODE_MODEL,
+        "override": override,
+        "source": "override" if override else "env",
+        "available_models": [m for m in models if m],
+        "key_configured": bool(
+            GEMINI_API_KEY and GEMINI_API_KEY != "YOUR_API_KEY_HERE" and GEMINI_AVAILABLE
+        ),
+        "sdk": GENAI_SDK,
+        "updated_at": data.get("updated_at"),
+    }
+
 # T2 lock redesign: the old PIPELINE_LOCK was held across the whole pipeline,
 # including the Gemini network call, so every job (and every HTTP poll behind it)
 # serialized behind one slow LLM request. Locks are now split by what is actually
@@ -1015,15 +1092,16 @@ def step_6_code(ui_json_str, img_np, texts, masks, target: str = "flutter"):
     """Ingest-time compile: ALWAYS generate. The old match_id sentinel made every
     folder/zip ingest take the cache branch and store empty code (T1 fix);
     save_to_memory (with its write-side guard) runs inside this call."""
+    active_model = get_code_model()
     code, html, refined = generate_code_with_gemini_model(
-        CODE_MODEL, ui_json_str, None, image_np=img_np, target=target)
+        active_model, ui_json_str, None, image_np=img_np, target=target)
     try:
         save_to_memory(img_np, ui_json_str, code, html, texts, masks,
                        target=target, refined_ir=refined)
     except Exception as save_err:
         print(f"Database Cache Write Warning: {save_err}")
 
-    return code, html, f"Synthesized with Gemini API ({CODE_MODEL})"
+    return code, html, f"Synthesized with Gemini API ({active_model})"
 
 # --- HYBRID RENDERING ENGINE ---
 
@@ -1174,9 +1252,53 @@ def require_api_key(x_api_key: Optional[str] = Header(None)):
 # Serve downloaded Figma assets back to the frontend
 app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
 
+class ModelSettingsPayload(BaseModel):
+    code_model: Optional[str] = None
+    provider: Optional[str] = MODEL_PROVIDER
+
+
+@app.get("/api/settings/model")
+async def get_model_settings_endpoint(_=Depends(require_api_key)):
+    return get_model_settings()
+
+
+@app.put("/api/settings/model")
+async def update_model_settings(payload: ModelSettingsPayload, _=Depends(require_api_key)):
+    provider = (payload.provider or MODEL_PROVIDER).strip().lower()
+    if provider != MODEL_PROVIDER:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported provider '{provider}'. Only '{MODEL_PROVIDER}' is available currently.",
+        )
+    model = _normalize_model_id(payload.code_model)
+    if not _valid_model_id(model):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Gemini model id. Example: gemini-2.5-flash",
+        )
+    with SETTINGS_LOCK:
+        data = _read_settings()
+        data["provider"] = provider
+        data["code_model"] = model
+        data["updated_at"] = time.time()
+        _write_settings(data)
+    return {**get_model_settings(), "saved": True}
+
+
+@app.delete("/api/settings/model")
+async def reset_model_settings(_=Depends(require_api_key)):
+    with SETTINGS_LOCK:
+        data = _read_settings()
+        data.pop("code_model", None)
+        data["updated_at"] = time.time()
+        _write_settings(data)
+    return {**get_model_settings(), "saved": True}
+
+
 @app.get("/health")
 def health():
     active_jobs = sum(1 for j in JOBS.values() if j.get("status") in ("queued", "running"))
+    model_info = get_model_settings()
     return {
         "status": "ok",
         "device": DEVICE,
@@ -1185,6 +1307,9 @@ def health():
         "repo_revision": REPO_REVISION,
         "indexed_components": collection.count(),
         "gemini_configured": bool(GEMINI_API_KEY and GEMINI_AVAILABLE),
+        "provider": model_info["provider"],
+        "code_model": model_info["code_model"],
+        "code_model_source": model_info["source"],
         "stages": PIPELINE_STAGES,
     }
 
@@ -1411,9 +1536,9 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             similarity_logs = f"Cache Hit | Similarity Score: {round(relevance_score*100, 1)}%"
             cache_hit = True
         else:
-            model_used = CODE_MODEL
+            model_used = get_code_model()
             reasoning = (
-                f"Synthesis Engine Resolution: Routed to {CODE_MODEL} based on {match_status} "
+                f"Synthesis Engine Resolution: Routed to {model_used} based on {match_status} "
                 f"(Relevance: {round(relevance_score*100, 1)}%, Coverage: {round(coverage_score*100, 1)}%). "
                 f"Compiling target={target} from wire-format DesignIR with screenshot ground truth (Tier 4)."
             )
@@ -1614,9 +1739,10 @@ def _compile_from_ir_job(job, record: dict, base_name: str, image_np, target: st
     })
 
     job["stage"] = "Stage 2/2: Compiling target code"
+    active_model = get_code_model()
     t_start = time.perf_counter()
     code, html, refined = generate_code_with_gemini_model(
-        CODE_MODEL, ui_json, None, image_np=image_np, target=target)
+        active_model, ui_json, None, image_np=image_np, target=target)
     duration = time.perf_counter() - t_start
     logs.append({
         "stage": 2,
@@ -1624,7 +1750,7 @@ def _compile_from_ir_job(job, record: dict, base_name: str, image_np, target: st
         "desc": f"Compiled target={target} from stored DesignIR without re-running perception.",
         "duration": round(duration, 3),
         "status": "Success" if _code_usable(code, html, target) else "Failed",
-        "meta": f"model={CODE_MODEL}",
+        "meta": f"model={active_model}",
     })
 
     if refined and base_name:
@@ -1638,7 +1764,7 @@ def _compile_from_ir_job(job, record: dict, base_name: str, image_np, target: st
         "html": html,
         "json": ui_json,
         "refined_ir": refined,
-        "model_used": CODE_MODEL,
+        "model_used": active_model,
         "reasoning": "Recompile from persisted DesignIR (perception stages skipped).",
         "performance_metrics": {
             "steps": logs,

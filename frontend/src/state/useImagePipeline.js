@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import JSZip from "jszip";
-import { API, apiHeaders, pollJob, checkHealth, cancelJob } from "../config";
+import { API, apiHeaders, pollJob, checkHealth, cancelJob, fetchModelSettings } from "../config";
 import { DEFAULT_TARGET, getTarget } from "../targets";
 
 // Stage labels mirror the backend registry (app.py stage entries) — the
@@ -73,6 +73,16 @@ export function useImagePipeline() {
     toastTimerRef.current = setTimeout(() => setToast(null), 2800);
   };
 
+  const refreshModelSettings = async () => {
+    try {
+      const data = await fetchModelSettings();
+      setModelSettings(data);
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
   const recheckHealth = async () => {
     setHealth({ status: "checking" });
     const res = await checkHealth();
@@ -80,6 +90,7 @@ export function useImagePipeline() {
       setLiveSteps((prev) => prev.map((s, i) => ({ ...s, name: DEFAULT_STEPS[i]?.name || s.name })));
     }
     setHealth({ status: res.ok ? "ok" : "down", error: res.error, data: res.data });
+    if (res.ok) refreshModelSettings();
   };
 
   // ZIP Ingestion & Selection Modal States
@@ -100,6 +111,10 @@ export function useImagePipeline() {
   const [workspaceScreenIndex, setWorkspaceScreenIndex] = useState(null);
   const [batchScreenFocus, setBatchScreenFocus] = useState(null); // { projectId, target, total, screen, irContent, ocr, loading }
   const [batchScreenList, setBatchScreenList] = useState([]); // [{ index, filename, status }]
+
+  // T7: runtime model configuration (provider/model; keys stay server-side)
+  const [modelSettings, setModelSettings] = useState(null);
+  const [isModelSettingsOpen, setIsModelSettingsOpen] = useState(false);
 
   const [uiStatus, setUiStatus] = useState("System Ready. Please upload a UI layout image or a .zip archive to begin.");
   const [uiPerformanceMetrics, setUiPerformanceMetrics] = useState(null);
@@ -569,6 +584,7 @@ export function useImagePipeline() {
         setLiveSteps((prev) => prev.map((s, i) => ({ ...s, name: DEFAULT_STEPS[i]?.name || s.name })));
       }
       setHealth({ status: res.ok ? "ok" : "down", error: res.error, data: res.data });
+      if (res.ok) refreshModelSettings();
     });
 
     try {
@@ -692,6 +708,9 @@ export function useImagePipeline() {
     workspaceScreenIndex, setWorkspaceScreenIndex,
     batchScreenFocus, setBatchScreenFocus,
     batchScreenList, setBatchScreenList,
+    modelSettings, setModelSettings,
+    isModelSettingsOpen, setIsModelSettingsOpen,
+    refreshModelSettings,
     uiStatus, setUiStatus,
     uiPerformanceMetrics, setUiPerformanceMetrics,
     selectedModelEngine, setSelectedModelEngine,

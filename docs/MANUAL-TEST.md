@@ -148,7 +148,28 @@ reported as `skipped`).
 6. Other tabs (UI Images / Documents / GitHub / SQL) still ingest as before; after ingestion,
    Search should return the newly indexed content.
 
-## 7. Direct API checks (optional; use your backend API key)
+## 7. Model settings (T7)
+
+1. In the left control panel, find the **MODEL SETTINGS** card (shows the active Gemini model
+   and `env default` / `custom` badge).
+2. Click it → the Model Settings modal opens:
+   - Provider shows **Google Gemini**, API key status `configured ✓` (the key itself is never shown),
+     SDK name, active model, and source (`env default` / `runtime override`).
+   - The model input has suggestion chips (env default is marked `(env)`); you can also type
+     any valid Gemini model id.
+3. Pick a suggested model (e.g. `gemini-2.5-flash`) → **Save model**:
+   - Toast `Model updated: gemini-2.5-flash`; modal active model + source switch to
+     `runtime override`; left panel card shows the new model + `custom` badge.
+   - `GET /health` now returns `"code_model":"gemini-2.5-flash"` and
+     `"code_model_source":"override"`.
+4. Click **Reset to env default** → toast `Reset to env default: <env model>`;
+   modal/panel/card return to env default (pod env default is `gemini-3.8-flash`).
+5. Try an invalid id (e.g. `foo`) or non-Gemini id → inline error `Invalid Gemini model id…`
+   (no setting saved). Invalid provider is rejected by the API as well.
+6. Close with Cancel / ✕ / Esc. Optionally run a new single or batch compile after changing
+   the model and confirm the System Logs / result `engine` shows the selected model.
+
+## 8. Direct API checks (optional; use your backend API key)
 
 The UI automatically sends the API key (`VITE_API_KEY`). For direct calls, use the key from
 the pod env (`API_KEY`) as header `x-api-key`; **never paste it into chat or commit it.**
@@ -170,7 +191,7 @@ Invoke-RestMethod "$API/api/kb/search" -Method Post `
 # (use curl/Invoke-WebRequest with form field file=@screens.zip and target=react_js)
 ```
 
-## 8. Known notes / non-blocking
+## 9. Known notes / non-blocking
 
 - **Live baseline:** 2-screen ZIP (`ui_images/ui_1.png`, `ui_images/ui_2.png`), target
   `react_js`: 2/2 compiled, ~128s total, CLIP 73.68% / 86.47%, 22 project files, 7 scaffold

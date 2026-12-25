@@ -87,16 +87,17 @@
 - `POST /api/kb/search {query, collection, top_k}` using existing `text_model` embeddings.
 - Wire into `KnowledgeBaseModal.jsx` (search box + results list).
 
-### T7 — Model configuration settings (planned; NOT in current run — user requested tracking only)
-- Add a Settings surface to view/change the active code-generation model/provider
-  (currently Gemini via `GEMINI_MODEL` env; eventually per-target or per-stage overrides).
-- Backend: runtime config storage (`DATA_DIR/settings.json`) with env fallback, validated
-  `GET/PUT /api/settings/model` (masked key status, model list from provider), and expose
-  active model/provider in `GET /health` and compile results.
-- Frontend: small Settings panel (or modal) to pick model, save, and show active model in the
-  Control Panel / System Logs; reset-to-env option.
-- Keep secrets server-side only; never send API keys back to the browser.
-- Priority: after the current batch UI fixes; not blocking Version 2 completion.
+### T7 — Model configuration settings (DONE)
+- **Backend:** runtime config persisted in `DATA_DIR/settings.json` (gitignored locally; `/data`
+  on the pod) with `GEMINI_MODEL`/`CODE_MODEL` env fallback; `GET /api/settings/model`,
+  `PUT /api/settings/model` (validates provider=gemini and Gemini model id), `DELETE
+  /api/settings/model` (reset to env default); response includes provider, active model,
+  env default, source (`env`/`override`), suggested models, masked key status + SDK name
+  (keys never leave server). `get_code_model()` is used by single runs, batch, recompiles and
+  ingest compile; `GET /health` exposes `code_model` + `code_model_source`.
+- **Frontend:** **Model Settings** card/button in Control Panel shows active model + source;
+  modal (`ModelSettingsModal.jsx`) shows provider, key status, active model, model input with
+  suggestion chips, Save, Reset to env default, validation errors and toast feedback.
 
 ---
 
@@ -197,3 +198,8 @@ M4: T5 debt + T6 KB query (T6 independent — can slip earlier)
 - **UI cleanup:** removed duplicated “Selected screen — analysis” arrow links in the workspace left panel (replaced by compact summary + “Open Image Analysis →”), removed the manifest/project file tree, dropped the internal HTML companion entry from the Code & Preview dropdown (HTML stays available as an internal workspace artifact), removed Copy HTML button; default Code & Preview sub-tab is now target code.
 - **Model config tracking:** added **T7 — Model configuration settings (planned)** to the plan (Settings UI/endpoint to view/change active compile model/provider; env fallback; not in current run).
 - Verified: backend deployed to pod `5dvmxgtgw6lfeo` and `/health` OK; fresh 2-screen live batch (`00f588a49c17`) stored 7 steps + 6–10 OCR groups + sam_file per screen; local browser test confirmed file-tree switching updates render hash + `SCREEN 02` logs, Analysis per-screen tabs/selector work, and TS screen 2 live preview renders; Netlify redeployed (live asset contains SCREEN ANALYSIS + 5dvm pod URL).
+
+### T7 — Model settings (implemented + deployed)
+- Backend `GET/PUT/DELETE /api/settings/model` + `DATA_DIR/settings.json` + `get_code_model()` wired into every compile path; `/health` reports `code_model` + `code_model_source`.
+- Live verification on pod `5dvmxgtgw6lfeo`: GET env default `gemini-3.8-flash`; invalid model/provider → 400; PUT `gemini-2.5-flash` → override + health source `override`; DELETE → env default restored.
+- Frontend modal deployed to Netlify; browser test confirmed open modal, key status, save (`custom` badge + toast), reset (`env default` + toast), panel button reflects active model.

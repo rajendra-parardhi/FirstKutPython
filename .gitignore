@@ -29,6 +29,8 @@ backend/tmp_ingest/
 ui_vector_db_old/
 temp_render.html
 temp_render.png
+# Runtime model settings written by DATA_DIR/settings.json locally
+/settings.json
 
 # Local model weights -> downloaded by the Dockerfile / browser cache instead
 backend/sam_vit_b_*.pth
