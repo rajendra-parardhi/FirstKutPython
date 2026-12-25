@@ -87,17 +87,25 @@
 - `POST /api/kb/search {query, collection, top_k}` using existing `text_model` embeddings.
 - Wire into `KnowledgeBaseModal.jsx` (search box + results list).
 
-### T7 — Model configuration settings (DONE)
+### T7 — Model configuration settings (DONE, multi-provider placeholders)
 - **Backend:** runtime config persisted in `DATA_DIR/settings.json` (gitignored locally; `/data`
   on the pod) with `GEMINI_MODEL`/`CODE_MODEL` env fallback; `GET /api/settings/model`,
-  `PUT /api/settings/model` (validates provider=gemini and Gemini model id), `DELETE
-  /api/settings/model` (reset to env default); response includes provider, active model,
-  env default, source (`env`/`override`), suggested models, masked key status + SDK name
-  (keys never leave server). `get_code_model()` is used by single runs, batch, recompiles and
-  ingest compile; `GET /health` exposes `code_model` + `code_model_source`.
-- **Frontend:** **Model Settings** card/button in Control Panel shows active model + source;
-  modal (`ModelSettingsModal.jsx`) shows provider, key status, active model, model input with
-  suggestion chips, Save, Reset to env default, validation errors and toast feedback.
+  `PUT /api/settings/model`, `DELETE /api/settings/model` (reset to Gemini env default).
+  Provider registry: **Google Gemini (supported)**, **OpenAI**, **Anthropic Claude**,
+  **OpenRouter**, **Mistral AI**, **Groq**, **Ollama (local)** — the non-Gemini providers are
+  selectable configuration placeholders with suggested model lists and env-key status, but
+  compilation is wired only for Gemini. `get_compile_model()` fails loudly with a clear message
+  when an unsupported provider is active; `get_code_model()` / `/health` expose
+  `provider`, `provider_label`, `provider_supported`, `code_model`, `code_model_source`.
+  `PUT` validates provider id + model id per provider (Gemini ids must start with `gemini`);
+  `GET` returns providers list `{id,label,supported,models,key_env,key_configured}` without
+  ever exposing key values.
+- **Frontend:** **Model Settings** card/button in Control Panel shows saved provider/model,
+  `custom`/`env default` or `config only` badge; modal (`ModelSettingsModal.jsx`) has a
+  provider dropdown, per-provider key status, active model card with unsupported warning,
+  config-only banner, provider model chips + free input, Save, Reset to env default, validation
+  errors and toast feedback. A touched guard prevents a late settings fetch from overwriting a
+  provider/model the user just selected.
 
 ---
 
@@ -203,3 +211,4 @@ M4: T5 debt + T6 KB query (T6 independent — can slip earlier)
 - Backend `GET/PUT/DELETE /api/settings/model` + `DATA_DIR/settings.json` + `get_code_model()` wired into every compile path; `/health` reports `code_model` + `code_model_source`.
 - Live verification on pod `5dvmxgtgw6lfeo`: GET env default `gemini-3.8-flash`; invalid model/provider → 400; PUT `gemini-2.5-flash` → override + health source `override`; DELETE → env default restored.
 - Frontend modal deployed to Netlify; browser test confirmed open modal, key status, save (`custom` badge + toast), reset (`env default` + toast), panel button reflects active model.
+- Multi-provider follow-up verified live: GET returns 7 providers; PUT OpenAI `gpt-4o` saved and surfaced (`OpenAI • runtime override`, `config only` badge, health `provider_supported:false`); `compile_from_ir` fails loudly with “Provider 'OpenAI' is not supported for compilation yet…”; PUT Anthropic accepted; unknown provider → 400; DELETE resets to Gemini env default `gemini-3.8-flash`. UI provider dropdown, config-only warning, OpenAI save (`config only` badge/toast), and reset all verified in browser after fixing the late-fetch overwrite race.

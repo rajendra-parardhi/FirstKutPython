@@ -153,21 +153,32 @@ reported as `skipped`).
 1. In the left control panel, find the **MODEL SETTINGS** card (shows the active Gemini model
    and `env default` / `custom` badge).
 2. Click it → the Model Settings modal opens:
-   - Provider shows **Google Gemini**, API key status `configured ✓` (the key itself is never shown),
-     SDK name, active model, and source (`env default` / `runtime override`).
-   - The model input has suggestion chips (env default is marked `(env)`); you can also type
-     any valid Gemini model id.
-3. Pick a suggested model (e.g. `gemini-2.5-flash`) → **Save model**:
-   - Toast `Model updated: gemini-2.5-flash`; modal active model + source switch to
-     `runtime override`; left panel card shows the new model + `custom` badge.
-   - `GET /health` now returns `"code_model":"gemini-2.5-flash"` and
-     `"code_model_source":"override"`.
-4. Click **Reset to env default** → toast `Reset to env default: <env model>`;
-   modal/panel/card return to env default (pod env default is `gemini-3.8-flash`).
-5. Try an invalid id (e.g. `foo`) or non-Gemini id → inline error `Invalid Gemini model id…`
-   (no setting saved). Invalid provider is rejected by the API as well.
-6. Close with Cancel / ✕ / Esc. Optionally run a new single or batch compile after changing
-   the model and confirm the System Logs / result `engine` shows the selected model.
+   - **Provider** dropdown lists: Google Gemini, OpenAI, Anthropic Claude, OpenRouter,
+     Mistral AI, Groq, Ollama (local). Only **Google Gemini** is wired for compilation;
+     the others are marked `— config only` and show a warning banner when selected.
+   - Key status shows the env variable for the selected provider (e.g. `GEMINI_API_KEY:
+     configured ✓` or `OPENAI_API_KEY: not configured`); key values are never shown.
+   - Saved active model card shows provider, model, source (`env default` / `runtime override`),
+     and `Not wired for compilation yet` when the saved provider is non-Gemini.
+   - The model input has suggestion chips per provider (Gemini env default marked `(env)`);
+     you can also type a custom model id.
+3. Gemini: pick `gemini-2.5-flash` → **Save model**:
+   - Toast `Model updated: Google Gemini / gemini-2.5-flash`; source switches to
+     `runtime override`; left panel card shows `Google Gemini · gemini-2.5-flash` + `custom`.
+   - `GET /health` returns provider/provider_supported/code_model/code_model_source fields.
+4. Other providers (config-only): choose **OpenAI** → warning banner appears, input/chips
+   switch to OpenAI models (`gpt-5`, `gpt-4.1`, `gpt-4o`, `o3`, `o4-mini`). Pick `gpt-4o` →
+   **Save model** → toast `Model updated: OpenAI / gpt-4o (config only)`; left panel shows
+   `OpenAI · gpt-4o` + `config only` badge.
+   - If you run a compile while a non-Gemini provider is active, the job fails loudly with
+     `Provider 'OpenAI' is not supported for compilation yet…` (by design; switch back to
+     Gemini to compile). Same checks exist for Anthropic/OpenRouter/Mistral/Groq/Ollama.
+5. Click **Reset to env default** → toast `Reset to env default: <env model>`;
+   modal/panel/card return to Google Gemini env default (pod env default `gemini-3.8-flash`).
+6. Try an invalid model id (e.g. `foo` for Gemini, or empty) → inline error (no setting
+   saved); invalid provider ids are rejected by the API (`400`).
+7. Close with Cancel / ✕ / Esc. After changing back to a Gemini model, optionally run a new
+   single or batch compile and confirm System Logs / result `engine` shows that model.
 
 ## 8. Direct API checks (optional; use your backend API key)
 

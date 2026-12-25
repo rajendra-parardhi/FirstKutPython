@@ -178,22 +178,36 @@ export function ControlPanel() {
                   <span style={{ fontSize: "10.5px", fontWeight: "bold", letterSpacing: "0.7px", color: "var(--text-3)" }}>
                     MODEL SETTINGS
                   </span>
-                  <span style={{ fontSize: "11.5px", color: "var(--text-2)", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {modelSettings?.code_model || selectedModelEngine}
+                  <span
+                    title={modelSettings ? `${modelSettings.provider_label || modelSettings.provider} / ${modelSettings.code_model}` : selectedModelEngine}
+                    style={{ fontSize: "11.5px", color: "var(--text-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  >
+                    {modelSettings
+                      ? `${modelSettings.provider_label || modelSettings.provider || ""}${modelSettings.provider_label ? " · " : ""}${modelSettings.code_model || ""}`
+                      : selectedModelEngine}
                   </span>
                 </span>
                 <span style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-                  <span style={{
-                    fontSize: "9.5px",
-                    fontWeight: 700,
-                    padding: "2px 6px",
-                    borderRadius: "4px",
-                    background: modelSettings?.source === "override" ? "var(--accent-soft)" : "var(--surface-2)",
-                    color: modelSettings?.source === "override" ? "var(--accent-strong)" : "var(--text-3)",
-                    border: "1px solid var(--border-strong)",
-                  }}>
-                    {modelSettings?.source === "override" ? "custom" : "env default"}
-                  </span>
+                  {modelSettings?.provider_supported === false ? (
+                    <span style={{
+                      fontSize: "9.5", fontWeight: 700, padding: "2px 6px", borderRadius: "4px",
+                      background: "var(--bg)", color: "var(--warning)", border: "1px solid var(--warning)",
+                    }}>
+                      config only
+                    </span>
+                  ) : (
+                    <span style={{
+                      fontSize: "9.5",
+                      fontWeight: 700,
+                      padding: "2px 6px",
+                      borderRadius: "4px",
+                      background: modelSettings?.source === "override" ? "var(--accent-soft)" : "var(--surface-2)",
+                      color: modelSettings?.source === "override" ? "var(--accent-strong)" : "var(--text-3)",
+                      border: "1px solid var(--border-strong)",
+                    }}>
+                      {modelSettings?.source === "override" ? "custom" : "env default"}
+                    </span>
+                  )}
                   <span style={{ fontSize: "10.5px", color: "var(--accent)", fontWeight: 600 }}>Change ⚙</span>
                 </span>
               </button>

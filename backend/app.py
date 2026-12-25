@@ -111,15 +111,70 @@ PIPELINE_STAGES = [
 SETTINGS_FILE = DATA_DIR / "settings.json"
 SETTINGS_LOCK = threading.RLock()
 MODEL_PROVIDER = "gemini"
-MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,79}$")
-SUGGESTED_MODELS = list(dict.fromkeys([
-    "gemini-3.5-flash",
-    "gemini-3.8-flash",
-    "gemini-2.5-flash",
-    "gemini-2.5-pro",
-    "gemini-2.0-flash",
-    CODE_MODEL,
-]))
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$")
+
+# Provider registry. Only Google Gemini is wired for compilation today; the
+# others are selectable/configuration-only placeholders (compile fails loudly
+# with a clear message while they are active).
+MODEL_PROVIDERS = {
+    "gemini": {
+        "label": "Google Gemini",
+        "supported": True,
+        "key_env": "GEMINI_API_KEY",
+        "models": [
+            "gemini-3.5-flash",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            "gemini-2.0-flash",
+        ],
+    },
+    "openai": {
+        "label": "OpenAI",
+        "supported": False,
+        "key_env": "OPENAI_API_KEY",
+        "models": ["gpt-5", "gpt-4.1", "gpt-4o", "o3", "o4-mini"],
+    },
+    "anthropic": {
+        "label": "Anthropic Claude",
+        "supported": False,
+        "key_env": "ANTHROPIC_API_KEY",
+        "models": [
+            "claude-sonnet-4-5",
+            "claude-opus-4-1",
+            "claude-3-7-sonnet-latest",
+            "claude-3-5-haiku-latest",
+        ],
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "supported": False,
+        "key_env": "OPENROUTER_API_KEY",
+        "models": [
+            "openai/gpt-4o",
+            "anthropic/claude-3.7-sonnet",
+            "google/gemini-2.5-flash",
+        ],
+    },
+    "mistral": {
+        "label": "Mistral AI",
+        "supported": False,
+        "key_env": "MISTRAL_API_KEY",
+        "models": ["mistral-large-latest", "codestral-latest", "pixtral-large-latest"],
+    },
+    "groq": {
+        "label": "Groq",
+        "supported": False,
+        "key_env": "GROQ_API_KEY",
+        "models": ["llama-3.3-70b-versatile", "qwen-2.5-coder-32b"],
+    },
+    "ollama": {
+        "label": "Ollama (local)",
+        "supported": False,
+        "key_env": "OLLAMA_HOST",
+        "models": ["qwen2.5-coder:32b", "codestral:latest", "llava:latest"],
+    },
+}
 
 
 def _read_settings() -> dict:
@@ -149,36 +204,104 @@ def _normalize_model_id(value) -> Optional[str]:
     return model
 
 
-def _valid_model_id(model: Optional[str]) -> bool:
-    return bool(model and MODEL_ID_RE.match(model) and model.lower().startswith("gemini"))
+def _valid_model_id(model: Optional[str], provider_id: str = "gemini") -> bool:
+    if not model or not MODEL_ID_RE.match(model):
+        return False
+    if provider_id == "gemini":
+        return model.lower().startswith("gemini")
+    return True
+
+
+def _provider_models(provider_id: str) -> list:
+    info = MODEL_PROVIDERS.get(provider_id) or {}
+    models = list(info.get("models") or [])
+    if provider_id == "gemini":
+        models = list(dict.fromkeys([CODE_MODEL] + models))
+    return models
+
+
+def _provider_key_configured(provider_id: str) -> bool:
+    if provider_id == "gemini":
+        return bool(GEMINI_API_KEY and GEMINI_API_KEY != "YOUR_API_KEY_HERE" and GEMINI_AVAILABLE)
+    key_env = (MODEL_PROVIDERS.get(provider_id) or {}).get("key_env", "")
+    return bool(key_env and os.environ.get(key_env, "").strip())
+
+
+def _resolve_model_state(data: dict) -> dict:
+    provider = str(data.get("provider") or MODEL_PROVIDER).strip().lower()
+    if provider not in MODEL_PROVIDERS:
+        provider = MODEL_PROVIDER
+    info = MODEL_PROVIDERS[provider]
+    saved = _normalize_model_id(data.get("code_model"))
+    default_model = CODE_MODEL if provider == "gemini" else _provider_models(provider)[0]
+    override = saved if _valid_model_id(saved, provider) else None
+    return {
+        "provider": provider,
+        "provider_label": info["label"],
+        "provider_supported": info["supported"],
+        "code_model": override or default_model,
+        "env_default": default_model,
+        "override": override,
+        "source": "override" if override else "env",
+        "key_env": info["key_env"],
+    }
+
+
+def get_model_config() -> dict:
+    with SETTINGS_LOCK:
+        data = _read_settings()
+    return _resolve_model_state(data)
 
 
 def get_code_model() -> str:
-    """Active compile model: saved override if valid, otherwise env default."""
-    with SETTINGS_LOCK:
-        saved = _normalize_model_id(_read_settings().get("code_model"))
-    return saved if _valid_model_id(saved) else CODE_MODEL
+    """Active model name (provider-aware; use get_compile_model for compile)."""
+    return get_model_config()["code_model"]
+
+
+def get_compile_model() -> str:
+    """Model for compilation: only Gemini is wired right now; fail loudly otherwise."""
+    cfg = get_model_config()
+    if not cfg["provider_supported"]:
+        raise RuntimeError(
+            f"Provider '{cfg['provider_label']}' is not supported for compilation yet. "
+            "Open Model Settings and select Google Gemini (or reset to env default)."
+        )
+    return cfg["code_model"]
 
 
 def get_model_settings() -> dict:
     with SETTINGS_LOCK:
         data = _read_settings()
-    saved = _normalize_model_id(data.get("code_model"))
-    override = saved if _valid_model_id(saved) else None
+    state = _resolve_model_state(data)
+    provider = state["provider"]
     models = list(dict.fromkeys(
-        ([override] if override else []) + SUGGESTED_MODELS + [CODE_MODEL]
+        ([state["override"]] if state["override"] else [])
+        + _provider_models(provider)
     ))
+    providers = [
+        {
+            "id": pid,
+            "label": info["label"],
+            "supported": info["supported"],
+            "models": _provider_models(pid),
+            "key_env": info["key_env"],
+            "key_configured": _provider_key_configured(pid),
+        }
+        for pid, info in MODEL_PROVIDERS.items()
+    ]
     return {
-        "provider": MODEL_PROVIDER,
-        "code_model": override or CODE_MODEL,
-        "env_default": CODE_MODEL,
-        "override": override,
-        "source": "override" if override else "env",
+        **state,
+        "gemini_env_default": CODE_MODEL,
         "available_models": [m for m in models if m],
-        "key_configured": bool(
-            GEMINI_API_KEY and GEMINI_API_KEY != "YOUR_API_KEY_HERE" and GEMINI_AVAILABLE
-        ),
+        "providers": providers,
+        "key_configured": _provider_key_configured(provider),
         "sdk": GENAI_SDK,
+        "supported_note": (
+            "Compilation is wired for Google Gemini only right now; "
+            "other providers are configuration placeholders."
+            if not state["provider_supported"]
+            else "Ready for compilation."
+        ),
         "updated_at": data.get("updated_at"),
     }
 
@@ -1092,7 +1215,7 @@ def step_6_code(ui_json_str, img_np, texts, masks, target: str = "flutter"):
     """Ingest-time compile: ALWAYS generate. The old match_id sentinel made every
     folder/zip ingest take the cache branch and store empty code (T1 fix);
     save_to_memory (with its write-side guard) runs inside this call."""
-    active_model = get_code_model()
+    active_model = get_compile_model()
     code, html, refined = generate_code_with_gemini_model(
         active_model, ui_json_str, None, image_np=img_np, target=target)
     try:
@@ -1265,16 +1388,22 @@ async def get_model_settings_endpoint(_=Depends(require_api_key)):
 @app.put("/api/settings/model")
 async def update_model_settings(payload: ModelSettingsPayload, _=Depends(require_api_key)):
     provider = (payload.provider or MODEL_PROVIDER).strip().lower()
-    if provider != MODEL_PROVIDER:
+    if provider not in MODEL_PROVIDERS:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported provider '{provider}'. Only '{MODEL_PROVIDER}' is available currently.",
+            detail=f"Unsupported provider '{provider}'. Choose one of: {', '.join(MODEL_PROVIDERS)}",
         )
     model = _normalize_model_id(payload.code_model)
-    if not _valid_model_id(model):
+    if not model:
+        models = _provider_models(provider)
+        model = models[0] if models else None
+    if not _valid_model_id(model, provider):
         raise HTTPException(
             status_code=400,
-            detail="Invalid Gemini model id. Example: gemini-2.5-flash",
+            detail=(
+                f"Invalid model id for provider '{provider}'. "
+                + ("Gemini model ids must start with 'gemini'." if provider == "gemini" else "")
+            ).strip(),
         )
     with SETTINGS_LOCK:
         data = _read_settings()
@@ -1290,6 +1419,7 @@ async def reset_model_settings(_=Depends(require_api_key)):
     with SETTINGS_LOCK:
         data = _read_settings()
         data.pop("code_model", None)
+        data.pop("provider", None)
         data["updated_at"] = time.time()
         _write_settings(data)
     return {**get_model_settings(), "saved": True}
@@ -1308,6 +1438,8 @@ def health():
         "indexed_components": collection.count(),
         "gemini_configured": bool(GEMINI_API_KEY and GEMINI_AVAILABLE),
         "provider": model_info["provider"],
+        "provider_label": model_info["provider_label"],
+        "provider_supported": model_info["provider_supported"],
         "code_model": model_info["code_model"],
         "code_model_source": model_info["source"],
         "stages": PIPELINE_STAGES,
@@ -1536,7 +1668,7 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             similarity_logs = f"Cache Hit | Similarity Score: {round(relevance_score*100, 1)}%"
             cache_hit = True
         else:
-            model_used = get_code_model()
+            model_used = get_compile_model()
             reasoning = (
                 f"Synthesis Engine Resolution: Routed to {model_used} based on {match_status} "
                 f"(Relevance: {round(relevance_score*100, 1)}%, Coverage: {round(coverage_score*100, 1)}%). "
@@ -1739,7 +1871,7 @@ def _compile_from_ir_job(job, record: dict, base_name: str, image_np, target: st
     })
 
     job["stage"] = "Stage 2/2: Compiling target code"
-    active_model = get_code_model()
+    active_model = get_compile_model()
     t_start = time.perf_counter()
     code, html, refined = generate_code_with_gemini_model(
         active_model, ui_json, None, image_np=image_np, target=target)
