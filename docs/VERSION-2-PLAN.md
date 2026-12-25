@@ -87,6 +87,17 @@
 - `POST /api/kb/search {query, collection, top_k}` using existing `text_model` embeddings.
 - Wire into `KnowledgeBaseModal.jsx` (search box + results list).
 
+### T7 — Model configuration settings (planned; NOT in current run — user requested tracking only)
+- Add a Settings surface to view/change the active code-generation model/provider
+  (currently Gemini via `GEMINI_MODEL` env; eventually per-target or per-stage overrides).
+- Backend: runtime config storage (`DATA_DIR/settings.json`) with env fallback, validated
+  `GET/PUT /api/settings/model` (masked key status, model list from provider), and expose
+  active model/provider in `GET /health` and compile results.
+- Frontend: small Settings panel (or modal) to pick model, save, and show active model in the
+  Control Panel / System Logs; reset-to-env option.
+- Keep secrets server-side only; never send API keys back to the browser.
+- Priority: after the current batch UI fixes; not blocking Version 2 completion.
+
 ---
 
 ## 3. Sequencing
@@ -178,3 +189,11 @@ M4: T5 debt + T6 KB query (T6 independent — can slip earlier)
 - **T1 shared stage registry:** `PIPELINE_STAGES` is the backend source of truth and is exposed via `/health`; frontend `useImagePipeline` adopts those names at boot and on health re-check.
 - **T2 retry / fail-loud (now implemented):** `generate_code_with_gemini_model` validates delimiters/parse/size via `_compile_output_problem`, retries **once** on invalid output or API/timeout error, then raises a real `RuntimeError` (no placeholder writes; job status carries the error, partial stage outputs preserved). Missing key now raises too (ingest paths already catch per-file).
 - Verified offline: `COMPILE_HARDENING_OK` harness (happy path, invalid→retry→success, invalid×2→fail, API error→retry→success, API error×2→fail, refined-IR count gate, placeholder rejection, slim schema/typography tuples); `py_compile` OK; `npm run build` OK.
+
+### Post-test UI fixes (after user single + batch testing)
+- **Render preview sync:** opening a screen-scoped file from the scaffold tree now also selects that screen, so the rendered snapshot/live preview follows it (previously only screen thumbnails changed the selection). Preview image/iframe keyed per screen.
+- **Per-screen System Logs + Image Analysis:** backend manifest now stores per-screen `steps`, `performance_metrics`, `ocr_text`, `sam_file`, `html_file`, `similarity`, `reasoning`, `relevance_score`, `coverage_score`, `unresolved_requirements`. The workspace stays mounted while hidden and publishes the selected screen (`batchScreenFocus`, `batchScreenList`, `workspaceScreenIndex`) to shared context; the left System Logs panel shows that screen's 7 stages/meta/runtime/engine/reasoning (with fallback message for older runs), and the Analysis tab shows per-screen SAM/OCR/Colors/JSON/Accuracy + side-by-side original/render with a screen dropdown (and kept selection across tabs).
+- **React live preview:** Babel now includes `preset-typescript` (`isTSX/allExtensions`) so generated TS-ish code (e.g. an `interface` found in screen 2 of the live test) previews instead of failing; JS targets are also prompted to avoid TypeScript syntax.
+- **UI cleanup:** removed duplicated “Selected screen — analysis” arrow links in the workspace left panel (replaced by compact summary + “Open Image Analysis →”), removed the manifest/project file tree, dropped the internal HTML companion entry from the Code & Preview dropdown (HTML stays available as an internal workspace artifact), removed Copy HTML button; default Code & Preview sub-tab is now target code.
+- **Model config tracking:** added **T7 — Model configuration settings (planned)** to the plan (Settings UI/endpoint to view/change active compile model/provider; env fallback; not in current run).
+- Verified: backend deployed to pod `5dvmxgtgw6lfeo` and `/health` OK; fresh 2-screen live batch (`00f588a49c17`) stored 7 steps + 6–10 OCR groups + sam_file per screen; local browser test confirmed file-tree switching updates render hash + `SCREEN 02` logs, Analysis per-screen tabs/selector work, and TS screen 2 live preview renders; Netlify redeployed (live asset contains SCREEN ANALYSIS + 5dvm pod URL).

@@ -38,6 +38,7 @@ export function ControlPanel() {
     recheckHealth,
     runHistory,
     openInWorkspace,
+    batchScreenFocus,
   } = useContext(AppCtx);
 
   const targetMeta = getTarget(target);
@@ -47,6 +48,42 @@ export function ControlPanel() {
   const total = Number(progress.total || 0);
   const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
   const controlsLocked = isUiLoading || batchRunning || isUnzipping;
+
+  // When a batch project screen is selected, System Logs shows THAT screen's
+  // 7-stage log instead of the last single run.
+  const focusScreen = batchScreenFocus?.screen || null;
+  const usingFocus = Boolean(focusScreen);
+  const focusSteps = (focusScreen?.steps || []).map((s, i) => ({
+    id: s.stage ?? i + 1,
+    name: s.name || `Stage ${i + 1}`,
+    status: String(s.status || "").toLowerCase() === "failed" ? "failed" : "completed",
+    duration: s.duration !== null && s.duration !== undefined ? `${s.duration}s` : "—",
+    meta: s.meta || "",
+    desc: s.desc || "",
+  }));
+  const focusNumber = focusScreen ? String(focusScreen.index).padStart(2, "0") : "";
+  const focusStatus = focusScreen
+    ? (focusScreen.status === "failed"
+      ? `Screen ${focusNumber} (${focusScreen.filename}) — failed: ${focusScreen.error || "pipeline error"}`
+      : `Screen ${focusNumber} (${focusScreen.filename}) — compiled for ${getTarget(batchScreenFocus.target).label}${focusScreen.match_status ? ` • ${focusScreen.match_status}` : ""}`)
+    : "";
+  const displayStatus = usingFocus ? focusStatus : uiStatus;
+  const displaySteps = usingFocus ? focusSteps : liveSteps;
+  const displayEngine = usingFocus ? (focusScreen.model_used || "—") : selectedModelEngine;
+  const displayReason = usingFocus
+    ? (focusScreen.reasoning || (focusScreen.status === "failed"
+      ? "Screen failed before synthesis; see the error above."
+      : `Match: ${focusScreen.match_status || "—"}${focusScreen.clip_similarity !== null && focusScreen.clip_similarity !== undefined ? ` • CLIP ${focusScreen.clip_similarity}%` : ""}`))
+    : modelSelectionReason;
+  const focusTotal = (() => {
+    const pm = focusScreen?.performance_metrics;
+    if (pm && pm.total_duration_sec !== null && pm.total_duration_sec !== undefined) return Number(pm.total_duration_sec);
+    const sum = focusSteps.reduce((acc, s) => acc + (parseFloat(s.duration) || 0), 0);
+    return sum || null;
+  })();
+  const displayMetrics = usingFocus
+    ? (focusTotal !== null ? { total_duration_sec: focusTotal } : null)
+    : uiPerformanceMetrics;
 
   return (
     <>
@@ -230,14 +267,19 @@ export function ControlPanel() {
 
                   <span style={{
                     fontSize: "9px",
-                    background: "var(--accent-hover)",
-                    color: "var(--on-accent)",
+                    background: usingFocus ? "var(--accent-soft)" : "var(--accent-hover)",
+                    color: usingFocus ? "var(--accent-strong)" : "var(--on-accent)",
+                    border: usingFocus ? "1px solid var(--accent-border)" : "none",
                     padding: "2px 7px",
                     borderRadius: "4px",
                     fontWeight: "600",
-                    fontFamily: "monospace"
-                  }}>
-                    LIVE STREAM
+                    fontFamily: "monospace",
+                    maxWidth: "150px",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }} title={usingFocus ? focusScreen.filename : "Live single-image run"}>
+                    {usingFocus ? `SCREEN ${focusNumber}` : "LIVE STREAM"}
                   </span>
                 </div>
 
@@ -253,18 +295,18 @@ export function ControlPanel() {
                 >
                   <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", margin: "0 0 10px 0" }}>
                     <span style={{ color: "var(--accent)", fontSize: "12px" }}>❯</span>
-                    <p className="log-text" style={{ color: "var(--accent)", fontWeight: "600", margin: 0, fontSize: "11.5px" }}>
-                      {uiStatus}
+                    <p className="log-text" style={{ color: usingFocus && focusScreen.status === "failed" ? "var(--danger)" : "var(--accent)", fontWeight: "600", margin: 0, fontSize: "11.5px" }}>
+                      {displayStatus}
                     </p>
                   </div>
                  
-                  {liveSteps.length > 0 && (
+                  {displaySteps.length > 0 && (
                     <div className="metrics-profiler" style={{ borderTop: "1px solid var(--surface-2)", paddingTop: "8px" }}>
                       <div style={{ color: "var(--text-3)", fontSize: "10px", marginBottom: "8px", letterSpacing: "0.6px", fontWeight: "bold" }}>
-                        PIPELINE EXECUTION STAGES:
+                        {usingFocus ? `SCREEN ${focusNumber} — PIPELINE EXECUTION STAGES:` : "PIPELINE EXECUTION STAGES:"}
                       </div>
-                     
-                      {liveSteps.map((step) => {
+                      
+                      {displaySteps.map((step) => {
                         let stepColor = "var(--text-3)";
                         let statusMarker = "waiting";
                        
@@ -280,18 +322,23 @@ export function ControlPanel() {
                         }
 
                         return (
-                          <div
-                            key={step.id}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              fontSize: "11px",
-                              margin: "5px 0",
-                              color: stepColor
-                            }}
-                          >
-                            <span>Stage {step.id}: {step.name}</span>
-                            <span style={{ fontWeight: "600" }}>{statusMarker}</span>
+                          <div key={step.id} style={{ margin: "5px 0" }}>
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                fontSize: "11px",
+                                color: stepColor
+                              }}
+                            >
+                              <span>Stage {step.id}: {step.name}</span>
+                              <span style={{ fontWeight: "600" }}>{statusMarker}</span>
+                            </div>
+                            {(step.meta || step.desc) && (
+                              <div style={{ fontSize: "9.5px", color: "var(--text-3)", marginTop: 1, lineHeight: 1.35, wordBreak: "break-word" }}>
+                                {step.meta || step.desc}
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -323,7 +370,7 @@ export function ControlPanel() {
                               fontSize: "11px",
                               fontFamily: "monospace"
                             }}>
-                              {selectedModelEngine}
+                              {displayEngine}
                             </span>
                            
                             <button
@@ -350,12 +397,12 @@ export function ControlPanel() {
                             ELABORATED ARCHITECTURAL CONTEXT:
                           </span>
                           <p style={{ color: "var(--text-2)", fontSize: "10.5px", lineHeight: "1.4", margin: 0 }}>
-                            {modelSelectionReason}
+                            {displayReason}
                           </p>
                         </div>
                       </div>
 
-                      {uiPerformanceMetrics && !isUiLoading && (
+                      {displayMetrics && !isUiLoading && (
                         <div
                           style={{
                             display: "flex",
@@ -369,9 +416,17 @@ export function ControlPanel() {
                           }}
                         >
                           <span>TOTAL ENGINE RUNTIME</span>
-                          <span>{uiPerformanceMetrics.total_duration_sec}s</span>
+                          <span>{displayMetrics.total_duration_sec}s</span>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {usingFocus && displaySteps.length === 0 && (
+                    <div style={{ marginTop: 10, fontSize: 10.5, color: "var(--text-3)", lineHeight: 1.45 }}>
+                      {focusScreen.status === "failed"
+                        ? "No stage logs are available for this failed screen."
+                        : "Per-screen stage logs were not stored for this older batch. Re-run the batch to capture per-screen logs."}
                     </div>
                   )}
                 </div>

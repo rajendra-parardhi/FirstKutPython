@@ -92,8 +92,14 @@ export function useImagePipeline() {
   // Output Main Tabs & Sub-Tabs
   const [activeUiTab, setActiveUiTab] = useState("analysis"); // "analysis" | "generated_code" | "workspace"
   const [activeAnalysisSubTab, setActiveAnalysisSubTab] = useState("sam"); // "sam" | "ocr" | "colors" | "json" | "similarity"
-  const [activeCodeSubTab, setActiveCodeSubTab] = useState("html"); // "html" | "flutter"
+  const [activeCodeSubTab, setActiveCodeSubTab] = useState("flutter"); // target code | legacy "html"
   const [isSideBySidePreview, setIsSideBySidePreview] = useState(true); // Toggle Code + Live Preview split
+
+  // Batch workspace selection shared with the Analysis tab + left System Logs panel.
+  // BatchWorkspace stays mounted while hidden so this focus follows the selected screen.
+  const [workspaceScreenIndex, setWorkspaceScreenIndex] = useState(null);
+  const [batchScreenFocus, setBatchScreenFocus] = useState(null); // { projectId, target, total, screen, irContent, ocr, loading }
+  const [batchScreenList, setBatchScreenList] = useState([]); // [{ index, filename, status }]
 
   const [uiStatus, setUiStatus] = useState("System Ready. Please upload a UI layout image or a .zip archive to begin.");
   const [uiPerformanceMetrics, setUiPerformanceMetrics] = useState(null);
@@ -168,6 +174,10 @@ export function useImagePipeline() {
     setLiveSteps([]);
     setIrEvaluationResult(null);
     setIsMatchModalOpen(false);
+    // Single-image analysis overrides any previous batch screen focus.
+    setWorkspaceScreenIndex(null);
+    setBatchScreenFocus(null);
+    setBatchScreenList([]);
   };
 
   const recordRun = (entry) => {
@@ -457,6 +467,9 @@ export function useImagePipeline() {
     batchCancelRef.current = false;
     setIsZipModalOpen(false);
     setActiveUiTab("workspace");
+    setWorkspaceScreenIndex(null);
+    setBatchScreenFocus(null);
+    setBatchScreenList([]);
     setBatchState({ status: "starting", stage: "Uploading archive...", progress: null });
     setUiStatus(`Starting batch (target=${getTarget(target).label})...`);
 
@@ -531,6 +544,9 @@ export function useImagePipeline() {
         return { jobId: projectId, status: "completed", stage: "Completed" };
       });
     }
+    setWorkspaceScreenIndex(null);
+    setBatchScreenFocus(null);
+    setBatchScreenList([]);
     setActiveUiTab("workspace");
   };
 
@@ -673,6 +689,9 @@ export function useImagePipeline() {
     activeAnalysisSubTab, setActiveAnalysisSubTab,
     activeCodeSubTab, setActiveCodeSubTab,
     isSideBySidePreview, setIsSideBySidePreview,
+    workspaceScreenIndex, setWorkspaceScreenIndex,
+    batchScreenFocus, setBatchScreenFocus,
+    batchScreenList, setBatchScreenList,
     uiStatus, setUiStatus,
     uiPerformanceMetrics, setUiPerformanceMetrics,
     selectedModelEngine, setSelectedModelEngine,

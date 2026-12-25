@@ -94,6 +94,17 @@ reported as `skipped`).
      from the editor content, and an interactive iframe (click a button inside if it is in the
      generated code). Toggle **Snapshot** to see the stage-6 rendered image; for Flutter/RN the
      preview is the rendered/original snapshot.
+   - **Switching screens:** clicking a screen thumbnail OR a screen file in the file tree
+     (e.g. `src/screens/screen_02.jsx`) must update the editor, the rendered snapshot / live
+     preview, the **System Logs** panel (shows `SCREEN 02 — PIPELINE EXECUTION STAGES` with that
+     screen's 7 stages/meta/total runtime), and the **Image Analysis** tab.
+   - **Per-screen Image Analysis:** open the Image Analysis tab (or **Open Image Analysis →** in
+     the left panel). The bar at the top shows **SCREEN ANALYSIS** with a screen dropdown; SAM,
+     OCR, Colors, JSON and Accuracy Check (with original vs rendered side-by-side) all follow
+     the selected screen. Changing the dropdown updates the left System Logs badge too.
+   - **Logs availability note:** projects created before the per-screen-manifest update show a
+     message in System Logs (“Per-screen stage logs were not stored for this older batch”) and
+     fall back to deriving OCR from the DesignIR. Re-run the batch to get stored per-screen logs.
    - **Edit → Live preview:** change a visible text in the generated JSX (e.g. heading);
      within ~0.5s the live preview updates; the header shows `● unsaved` and **Save** enables.
    - **Save:** click **Save** → toast “Saved <file>”; unsaved marker clears.

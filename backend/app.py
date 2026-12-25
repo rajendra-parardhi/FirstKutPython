@@ -783,12 +783,14 @@ def generate_code_with_gemini_model(model_name: str, ui_json_str: str, unresolve
         "react_native": (
             "The TARGET code is a bare React Native component: a functional component using only RN "
             "primitives (View, Text, ScrollView, TouchableOpacity, StyleSheet.create) — NEVER HTML tags "
-            "or CSS — styled via StyleSheet with exact hex colors."
+            "or CSS — styled via StyleSheet with exact hex colors. Use plain JavaScript only — no "
+            "TypeScript syntax, interfaces, or type annotations."
         ),
         "react_js": (
             "The TARGET code is a React.js functional component (hooks allowed, export default) with "
             "self-contained styling (style objects or a scoped <style> block) and semantic HTML elements "
-            "inside JSX, using exact hex colors."
+            "inside JSX, using exact hex colors. Use plain JavaScript/JSX only — no TypeScript syntax, "
+            "interfaces, or type annotations (the file extension is .jsx)."
         ),
     }[target]
 
@@ -2546,6 +2548,8 @@ def _save_screen_artifacts(project_dir: Path, index: int, filename: str, content
                 print(f"NOTE: could not decode {field}: {decode_err}")
 
     rel = f"screens/{index:02d}"
+    perf = result.get("performance_metrics") or {}
+    steps = perf.get("steps") or []
     return {
         "index": index,
         "status": "ok",
@@ -2556,11 +2560,25 @@ def _save_screen_artifacts(project_dir: Path, index: int, filename: str, content
         "ir_file": f"{rel}/ir.json",
         "original_file": f"{rel}/original{orig_ext}",
         "render_file": f"{rel}/render.png" if (screen_dir / "render.png").exists() else None,
+        "sam_file": f"{rel}/sam.png" if (screen_dir / "sam.png").exists() else None,
+        "html_file": f"{rel}/render_source.html" if (screen_dir / "render_source.html").exists() else None,
         "artifact_ref": result.get("artifact_ref"),
         "match_status": result.get("ir_match_status"),
         "model_used": result.get("model_used"),
         "clip_similarity": result.get("clip_similarity"),
         "colors": result.get("colors") or [],
+        # Per-screen analysis + system logs (so the UI can show these for any selected screen).
+        "ocr_text": result.get("ocr_text") or [],
+        "steps": steps,
+        "performance_metrics": {
+            "steps": steps,
+            "total_duration_sec": perf.get("total_duration_sec"),
+        },
+        "similarity": result.get("similarity"),
+        "reasoning": result.get("reasoning"),
+        "relevance_score": result.get("relevance_score"),
+        "coverage_score": result.get("coverage_score"),
+        "unresolved_requirements": result.get("unresolved_requirements") or [],
     }
 
 

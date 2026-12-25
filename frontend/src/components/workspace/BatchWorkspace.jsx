@@ -55,6 +55,33 @@ function formatTime(iso) {
   }
 }
 
+// Older project manifests (before per-screen OCR was stored) can still show OCR
+// text derived from the slim DesignIR typography tuples/labels.
+function deriveOcrFromIr(irText) {
+  try {
+    const ir = JSON.parse(irText);
+    const out = [];
+    const walk = (nodes) => {
+      for (const node of nodes || []) {
+        const typo = node.typography || [];
+        for (const t of typo) {
+          if (Array.isArray(t) && t[0]) {
+            out.push({ text: t[0], font_size_est: t[1] ?? null, alignment: t[2] ?? null, bbox: t[3] ?? null });
+          } else if (t && typeof t === "object" && t.text) {
+            out.push(t);
+          }
+        }
+        if (!typo.length && node.label) out.push({ text: node.label });
+        walk(node.children);
+      }
+    };
+    walk(ir.root_components);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function ScreenThumb({ projectId, screen, active, onClick, targetLabel }) {
   const failed = screen.status === "failed";
   return (
@@ -145,6 +172,12 @@ export function BatchWorkspace() {
     zipSourceFile,
     zipImages,
     showToast,
+    workspaceScreenIndex,
+    setWorkspaceScreenIndex,
+    setBatchScreenFocus,
+    setBatchScreenList,
+    setActiveUiTab,
+    setActiveAnalysisSubTab,
   } = useContext(AppCtx);
 
   const status = batchState?.status || "idle";
@@ -155,7 +188,10 @@ export function BatchWorkspace() {
   const [projectError, setProjectError] = useState(null);
   const [loadingProject, setLoadingProject] = useState(false);
 
-  const [selectedScreenIndex, setSelectedScreenIndex] = useState(null);
+  // Shared with the Analysis tab + System Logs panel (kept in AppCtx so it
+  // survives switching tabs while this workspace stays mounted).
+  const selectedScreenIndex = workspaceScreenIndex;
+  const setSelectedScreenIndex = setWorkspaceScreenIndex;
   const [selectedPath, setSelectedPath] = useState(null);
   const [loadedContents, setLoadedContents] = useState({});
   const [drafts, setDrafts] = useState({});
@@ -201,6 +237,8 @@ export function BatchWorkspace() {
     setDrafts({});
     setSelectedPath(null);
     setSelectedScreenIndex(null);
+    setBatchScreenFocus(null);
+    setBatchScreenList([]);
     setProject(null);
     setProjectError(null);
     setPreviewMode("live");
@@ -241,6 +279,14 @@ export function BatchWorkspace() {
 
   const openFile = async (path, pid = projectId) => {
     if (!path || !pid) return;
+    // Opening a screen-scoped file from any tree/link must also move the
+    // selected screen so the preview + analysis follow it (not stay on screen 1).
+    const screenForPath = screens.find(
+      (s) => s.scaffold_file === path || (s.dir && path.startsWith(`${s.dir}/`)),
+    );
+    if (screenForPath && screenForPath.index !== selectedScreenIndex) {
+      setSelectedScreenIndex(screenForPath.index);
+    }
     setSelectedPath(path);
     if (isImagePath(path)) return;
     if (fileCacheRef.current[path] !== undefined) return;
@@ -283,6 +329,47 @@ export function BatchWorkspace() {
     () => screens.find((s) => s.index === selectedScreenIndex) || null,
     [screens, selectedScreenIndex],
   );
+
+  // Publish the screen list + selected-screen analysis data for the Analysis
+  // tab and the System Logs panel (per-screen logs / OCR / IR / images).
+  useEffect(() => {
+    setBatchScreenList(
+      screens.map((s) => ({ index: s.index, filename: s.filename, status: s.status })),
+    );
+  }, [screens, setBatchScreenList]);
+
+  useEffect(() => {
+    if (!project || !projectId || !selectedScreen) {
+      setBatchScreenFocus(null);
+      return undefined;
+    }
+    const dir = selectedScreen.dir || `screens/${String(selectedScreen.index).padStart(2, "0")}`;
+    const samPath = selectedScreen.sam_file
+      || (files.some((f) => f.path === `${dir}/sam.png`) ? `${dir}/sam.png` : null);
+    const renderPath = selectedScreen.render_file
+      || (files.some((f) => f.path === `${dir}/render.png`) ? `${dir}/render.png` : null);
+    const screenData = { ...selectedScreen, dir, sam_file: samPath, render_file: renderPath };
+    const base = { projectId, target: projectTarget, total: screens.length, screen: screenData };
+    const storedOcr = Array.isArray(selectedScreen.ocr_text) && selectedScreen.ocr_text.length
+      ? selectedScreen.ocr_text
+      : null;
+    let cancelled = false;
+    setBatchScreenFocus({ ...base, loading: true, irContent: "", ocr: storedOcr });
+    (async () => {
+      let irContent = "";
+      let ocr = storedOcr;
+      if (selectedScreen.ir_file) {
+        try {
+          const data = await fetchProjectFile(projectId, selectedScreen.ir_file);
+          irContent = typeof data === "string" ? data : (data.content ?? "");
+          if (!ocr) ocr = deriveOcrFromIr(irContent);
+        } catch { /* keep nulls */ }
+      }
+      if (!cancelled) setBatchScreenFocus({ ...base, loading: false, irContent, ocr });
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, selectedScreen, projectTarget, files]);
 
   const selectedIsImage = isImagePath(selectedPath || "");
   const currentLoaded = selectedPath ? loadedContents[selectedPath] : undefined;
@@ -665,41 +752,12 @@ export function BatchWorkspace() {
           {selectedScreen && (
             <div style={{ marginTop: 10, borderTop: "1px solid var(--border-strong)", paddingTop: 10 }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-3)", letterSpacing: "0.6px", marginBottom: 6 }}>
-                SELECTED SCREEN — ANALYSIS
+                SELECTED SCREEN
               </div>
               {selectedScreen.status === "ok" ? (
                 <>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5 }}>
-                    {[
-                      ["scaffold", selectedScreen.scaffold_file, "Scaffold component"],
-                      ["code", selectedScreen.code_file, "Generated code"],
-                      ["ir", selectedScreen.ir_file, "DesignIR capture"],
-                      ["refined", `${selectedScreen.dir}/ir.refined.json`, "DesignIR refined"],
-                      ["html", `${selectedScreen.dir}/render_source.html`, "Companion HTML"],
-                    ].map(([key, path, label]) => {
-                      if (!path) return null;
-                      const exists = files.some((f) => f.path === path);
-                      if (!exists) return null;
-                      const active = selectedPath === path;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => openFile(path)}
-                          style={{
-                            textAlign: "left", padding: "5px 7px", borderRadius: 5, cursor: "pointer",
-                            fontSize: 11, border: active ? "1px solid var(--accent)" : "1px solid transparent",
-                            background: active ? "var(--accent-soft)" : "transparent",
-                            color: active ? "var(--accent-strong)" : "var(--text-2)",
-                          }}
-                        >
-                          → {label}
-                        </button>
-                      );
-                    })}
-                  </div>
                   {selectedScreen.artifact_ref && (
-                    <div style={{ marginTop: 6, fontSize: 10.5, color: "var(--text-3)", wordBreak: "break-all" }}>
+                    <div style={{ fontSize: 10.5, color: "var(--text-3)", wordBreak: "break-all" }}>
                       artifact: {selectedScreen.artifact_ref}
                     </div>
                   )}
@@ -727,6 +785,20 @@ export function BatchWorkspace() {
                       ))}
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveAnalysisSubTab("sam");
+                      setActiveUiTab("analysis");
+                    }}
+                    style={{
+                      marginTop: 10, width: "100%", padding: "6px 8px", borderRadius: 5, cursor: "pointer",
+                      fontSize: 11, fontWeight: 600, border: "1px solid var(--accent-strong)",
+                      background: "var(--surface)", color: "var(--accent-strong)",
+                    }}
+                  >
+                    Open Image Analysis →
+                  </button>
                 </>
               ) : (
                 <div style={{ fontSize: 11, color: "var(--danger)", whiteSpace: "pre-wrap" }}>
@@ -804,32 +876,6 @@ export function BatchWorkspace() {
             </div>
           )}
 
-          {files.some((f) => f.kind === "meta") && (
-            <div>
-              <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-3)", letterSpacing: "0.6px", marginBottom: 6 }}>
-                PROJECT
-              </div>
-              {files.filter((f) => f.kind === "meta").map((f) => {
-                const active = selectedPath === f.path;
-                return (
-                  <button
-                    key={f.path}
-                    type="button"
-                    onClick={() => openFile(f.path)}
-                    style={{
-                      textAlign: "left", padding: "5px 7px", borderRadius: 5, cursor: "pointer",
-                      fontSize: 11, fontFamily: "monospace", width: "100%",
-                      border: active ? "1px solid var(--accent)" : "1px solid transparent",
-                      background: active ? "var(--accent-soft)" : "transparent",
-                      color: active ? "var(--accent-strong)" : "var(--text-2)",
-                    }}
-                  >
-                    {f.path}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
 
         {/* RIGHT: editor + preview */}
@@ -1006,6 +1052,7 @@ export function BatchWorkspace() {
                         {snapshotMode === "render" ? (
                           selectedScreen.render_file ? (
                             <ProjectImage
+                              key={`render-${selectedScreen.index}`}
                               projectId={projectId}
                               path={selectedScreen.render_file}
                               alt="Rendered preview"
@@ -1017,6 +1064,7 @@ export function BatchWorkspace() {
                           )
                         ) : (
                           <ProjectImage
+                            key={`original-${selectedScreen.index}`}
                             projectId={projectId}
                             path={selectedScreen.original_file}
                             alt="Original screen"

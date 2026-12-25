@@ -30,11 +30,17 @@ export function OutputPanel() {
     copyToClipboard,
     target,
     batchState,
+    batchScreenFocus,
   } = useContext(AppCtx);
 
   const targetMeta = getTarget(target);
   const batchRunning = batchState?.status === "running" || batchState?.status === "starting";
   const batchHasProject = Boolean(batchState?.result || batchState?.jobId);
+  const batchActive = Boolean(batchScreenFocus?.screen);
+  const activeJsonText = batchActive ? (batchScreenFocus.irContent || "") : uiJsonOutput;
+  const activeOcrText = batchActive
+    ? (batchScreenFocus.ocr ? JSON.stringify(batchScreenFocus.ocr, null, 2) : "")
+    : (ocrOutput ? JSON.stringify(ocrOutput, null, 2) : "");
 
   return (
     <>
@@ -172,7 +178,7 @@ export function OutputPanel() {
                     }}
                   >
                     <span></span>
-                    <span>Code & Preview: <strong style={{ color: "var(--text)" }}>{activeCodeSubTab === "html" ? "HTML (companion)" : targetMeta.label}</strong></span>
+                    <span>Code & Preview: <strong style={{ color: "var(--text)" }}>{targetMeta.label}</strong></span>
                     <span style={{ fontSize: "10px", marginLeft: "4px" }}>{isCodeDropdownOpen ? "▲" : "▼"}</span>
                   </button>
 
@@ -194,37 +200,7 @@ export function OutputPanel() {
                         gap: "4px"
                       }}
                     >
-                      {/* Sub-option: HTML */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveUiTab("generated_code");
-                          setActiveCodeSubTab("html");
-                          setIsCodeDropdownOpen(false);
-                        }}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "8px",
-                          padding: "8px 12px",
-                          borderRadius: "5px",
-                          border: "none",
-                          background: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "var(--surface-2)" : "transparent",
-                          color: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "var(--accent)" : "var(--text-2)",
-                          fontSize: "12px",
-                          fontWeight: activeUiTab === "generated_code" && activeCodeSubTab === "html" ? "700" : "500",
-                          textAlign: "left",
-                          cursor: "pointer"
-                        }}
-                      >
-                        <span> HTML / CSS (internal companion)</span>
-                        {activeUiTab === "generated_code" && activeCodeSubTab === "html" && (
-                          <span style={{ color: "var(--accent)", fontSize: "12px" }}>✓</span>
-                        )}
-                      </button>
-
-                      {/* Sub-option: Flutter */}
+                      {/* Sub-option: target code (Flutter / RN / React.js) */}
                       <button
                         type="button"
                         onClick={() => {
@@ -345,13 +321,13 @@ export function OutputPanel() {
 
               {/* Contextual Action Buttons in Header */}
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                {activeUiTab === "analysis" && activeAnalysisSubTab === "json" && uiJsonOutput && (
-                  <button className="copy-btn" onClick={() => copyToClipboard(uiJsonOutput)} style={{ position: "static", margin: 0 }}>
+                {activeUiTab === "analysis" && activeAnalysisSubTab === "json" && activeJsonText && (
+                  <button className="copy-btn" onClick={() => copyToClipboard(activeJsonText)} style={{ position: "static", margin: 0 }}>
                     Copy UI Structure
                   </button>
                 )}
-                {activeUiTab === "analysis" && activeAnalysisSubTab === "ocr" && ocrOutput && (
-                  <button className="copy-btn" onClick={() => copyToClipboard(JSON.stringify(ocrOutput, null, 2))} style={{ position: "static", margin: 0 }}>
+                {activeUiTab === "analysis" && activeAnalysisSubTab === "ocr" && activeOcrText && (
+                  <button className="copy-btn" onClick={() => copyToClipboard(activeOcrText)} style={{ position: "static", margin: 0 }}>
                     Copy Extracted Text
                   </button>
                 )}
@@ -364,15 +340,6 @@ export function OutputPanel() {
                     title="Open code directly inside interactive Google DartPad runner"
                   >
                      Open in Live Playground
-                  </button>
-                )}
-                {activeUiTab === "generated_code" && activeCodeSubTab === "html" && uiHtmlOutput && (
-                  <button
-                    className="copy-btn"
-                    onClick={() => copyToClipboard(uiHtmlOutput)}
-                    style={{ margin: 0, position: "static" }}
-                  >
-                    Copy HTML Code
                   </button>
                 )}
                 {activeUiTab === "generated_code" && activeCodeSubTab === "flutter" && uiFlutterOutput && (
@@ -404,10 +371,19 @@ export function OutputPanel() {
 
               {/* =======================================================
                   MAIN TAB 3 VIEWPORT: PROJECT WORKSPACE (T4)
+                  Kept mounted while hidden so the selected screen + per-screen
+                  logs/analysis stay in sync across tabs.
                   ======================================================= */}
-              {activeUiTab === "workspace" && (
+              <div
+                style={{
+                  display: activeUiTab === "workspace" ? "flex" : "none",
+                  flexDirection: "column",
+                  flex: 1,
+                  minHeight: 0,
+                }}
+              >
                 <BatchWorkspace />
-              )}
+              </div>
             </div>
           </section>
     </>

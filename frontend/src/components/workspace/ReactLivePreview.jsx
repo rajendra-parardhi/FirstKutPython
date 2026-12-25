@@ -26,10 +26,13 @@ const PREVIEW_CSS = `
 
 function compileJsx(source) {
   return Babel.transform(source, {
-    filename: "Screen.jsx",
+    filename: "Screen.tsx",
     presets: [
       ["env", { modules: "commonjs", targets: { chrome: "90" } }],
       ["react", { runtime: "classic" }],
+      // Allow TypeScript-ish output from the model (interfaces/annotations)
+      // even though the target file is .jsx.
+      ["typescript", { isTSX: true, allExtensions: true }],
     ],
   }).code;
 }
