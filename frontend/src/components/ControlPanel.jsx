@@ -1,4 +1,4 @@
-import React, { useContext } from "react";
+import React, { useContext, useState } from "react";
 import { AppCtx } from "../context/AppCtx";
 import { TARGETS, getTarget } from "../targets";
 
@@ -50,6 +50,27 @@ export function ControlPanel() {
   const total = Number(progress.total || 0);
   const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
   const controlsLocked = isUiLoading || batchRunning || isUnzipping;
+
+  const [recentRunsOpen, setRecentRunsOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem("firstkut_recent_runs_open");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleRecentRuns = () => {
+    setRecentRunsOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("firstkut_recent_runs_open", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
 
   // When a batch project screen is selected, System Logs shows THAT screen's
   // 7-stage log instead of the last single run.
@@ -612,13 +633,36 @@ export function ControlPanel() {
                 </div>
               )}
 
-              {/* T4: RUN HISTORY (localStorage) */}
+              {/* T4: RUN HISTORY (localStorage) — collapsible */}
               {runHistory.length > 0 && (
                 <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
-                  <div style={{ fontSize: "10.5px", fontWeight: "bold", letterSpacing: "0.7px", color: "var(--text-3)" }}>
-                    RECENT RUNS
-                  </div>
-                  {runHistory.slice(0, 5).map((run) => {
+                  <button
+                    type="button"
+                    onClick={toggleRecentRuns}
+                    aria-expanded={recentRunsOpen}
+                    title={recentRunsOpen ? "Collapse recent runs" : "Expand recent runs"}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      width: "100%",
+                      padding: "4px 2px",
+                      background: "transparent",
+                      border: "none",
+                      cursor: "pointer",
+                      color: "var(--text-3)",
+                      fontSize: "10.5px",
+                      fontWeight: "bold",
+                      letterSpacing: "0.7px",
+                      textAlign: "left",
+                    }}
+                  >
+                    <span>RECENT RUNS ({runHistory.length})</span>
+                    <span style={{ fontSize: "10px", color: "var(--text-2)" }}>
+                      {recentRunsOpen ? "▲" : "▼"}
+                    </span>
+                  </button>
+                  {recentRunsOpen && runHistory.slice(0, 5).map((run) => {
                     const canOpen = Boolean(run.projectId);
                     const meta = getTarget(run.target);
                     return (

@@ -17,6 +17,7 @@ import { KnowledgeBaseModal } from "./components/modals/KnowledgeBaseModal";
 import { EngineModal } from "./components/modals/EngineModal";
 import { ModelSettingsModal } from "./components/modals/ModelSettingsModal";
 import { FigmaWorkspace } from "./components/workspaces/FigmaWorkspace";
+import { CustomWorkspace } from "./components/workspaces/CustomWorkspace";
 import { StoryForgeApp } from "./storyforge/StoryForgeApp";
 
 const EXAMPLE_FILE_KEY = "8VV8hCa7NJjw68b6dykdXN";
@@ -422,6 +423,8 @@ function App() {
         return " Figma";
       case "storyforge":
         return " Jira";
+      case "custom":
+        return " Custom";
       default:
         return "Connectors";
     }
@@ -553,6 +556,13 @@ function App() {
             ======================================================= */}
         {workspace === "storyforge" && (
           <StoryForgeApp />
+        )}
+
+        {/* =======================================================
+            WORKSPACE 4: CUSTOM CONNECTOR
+            ======================================================= */}
+        {workspace === "custom" && (
+          <CustomWorkspace />
         )}
 
         {/* =======================================================

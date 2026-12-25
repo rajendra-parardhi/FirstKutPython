@@ -7,6 +7,7 @@ const CONNECTORS = [
   { key: "image", ico: "▦", label: "Image", match: (w) => w === "image", go: "image" },
   { key: "figma", ico: "◆", label: "Figma", match: (w) => w === "figma", go: "figma" },
   { key: "jira", ico: "◈", label: "Jira", match: (w) => w === "storyforge", go: "storyforge" },
+  { key: "custom", ico: "✦", label: "Custom", match: (w) => w === "custom", go: "custom" },
 ];
 
 export function Header() {
@@ -37,7 +38,7 @@ export function Header() {
     <header className="main-header">
       <div className="logo-section">
         <span className="logo-rocket"></span>
-        <h1>UI Image Parser</h1>
+        <h1>FirstKutAI Studio</h1>
       </div>
 
       {/* Navigation Selector: Connectors Dropdown */}
