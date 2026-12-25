@@ -90,6 +90,9 @@ reported as `skipped`).
      `manifest.json` / `project.json`.
    - **Editor:** select `src/screens/screen_01.jsx` (React.js). Monaco should load with syntax
      highlighting and target completions (typing `use` / `View` etc. suggests snippets).
+   - **Maximize / minimize windows:** the code window header has **⤢ Maximize** / **⤡ Minimize**
+     (hides screens/tree/preview so code fills the workspace); the preview header has
+     **⤢ Max** / **⤡ Min** to expand the preview the same way. **Esc** restores the normal layout.
    - **Live preview (React.js):** right panel shows “Live React” preview (default) rendered
      from the editor content, and an interactive iframe (click a button inside if it is in the
      generated code). Toggle **Snapshot** to see the stage-6 rendered image; for Flutter/RN the

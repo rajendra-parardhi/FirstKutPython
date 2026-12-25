@@ -199,6 +199,10 @@ export function BatchWorkspace() {
   const [saving, setSaving] = useState(false);
   const [previewMode, setPreviewMode] = useState("live"); // react_js: live | snapshot
   const [snapshotMode, setSnapshotMode] = useState("render"); // generic: render | original
+  const [maximizedPane, setMaximizedPane] = useState(null); // null | "editor" | "preview"
+  const editorMaximized = maximizedPane === "editor";
+  const previewMaximized = maximizedPane === "preview";
+  const showSideColumns = !editorMaximized && !previewMaximized;
 
   const fileCacheRef = useRef({});
   const generatedRef = useRef({});
@@ -243,7 +247,18 @@ export function BatchWorkspace() {
     setProjectError(null);
     setPreviewMode("live");
     setSnapshotMode("render");
+    setMaximizedPane(null);
   }, [projectId]);
+
+  // Esc restores the normal workspace layout from a maximized window.
+  useEffect(() => {
+    if (!maximizedPane) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setMaximizedPane(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [maximizedPane]);
 
   const screens = useMemo(
     () => project?.manifest?.screens || batchState?.result?.screens || [],
@@ -734,6 +749,7 @@ export function BatchWorkspace() {
       {/* Main 3-column area */}
       <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
         {/* LEFT: screens gallery + analysis artifacts */}
+        {showSideColumns && (
         <div style={{ width: 236, flexShrink: 0, borderRight: "1px solid var(--border-strong)", overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-3)", letterSpacing: "0.6px" }}>
             SCREENS ({screens.length})
@@ -808,8 +824,10 @@ export function BatchWorkspace() {
             </div>
           )}
         </div>
+        )}
 
         {/* MIDDLE: file tree */}
+        {showSideColumns && (
         <div style={{ width: 224, flexShrink: 0, borderRight: "1px solid var(--border-strong)", overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 12 }}>
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-3)", letterSpacing: "0.6px", marginBottom: 6 }}>
@@ -877,10 +895,12 @@ export function BatchWorkspace() {
           )}
 
         </div>
+        )}
 
         {/* RIGHT: editor + preview */}
         <div style={{ flex: 1, minWidth: 0, display: "flex", minHeight: 0 }}>
           {/* Editor column */}
+          {!previewMaximized && (
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
             <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", padding: "7px 12px", borderBottom: "1px solid var(--border-strong)", background: "var(--surface)", fontSize: 11.5 }}>
               <span style={{ fontFamily: "monospace", color: "var(--text-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320 }} title={selectedPath || ""}>
@@ -938,6 +958,19 @@ export function BatchWorkspace() {
                     ⬇ Image
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setMaximizedPane(editorMaximized ? null : "editor")}
+                  title={editorMaximized ? "Minimize code window (Esc)" : "Maximize code window"}
+                  style={{
+                    padding: "4px 8px", borderRadius: 5, cursor: "pointer", fontSize: 11, fontWeight: 600,
+                    border: editorMaximized ? "1px solid var(--accent)" : "1px solid var(--border-strong)",
+                    background: editorMaximized ? "var(--accent-soft)" : "var(--surface-2)",
+                    color: editorMaximized ? "var(--accent-strong)" : "var(--text-2)",
+                  }}
+                >
+                  {editorMaximized ? "⤡ Minimize" : "⤢ Maximize"}
+                </button>
               </div>
             </div>
 
@@ -970,9 +1003,19 @@ export function BatchWorkspace() {
               )}
             </div>
           </div>
+          )}
 
           {/* Preview column */}
-          <div style={{ width: "40%", minWidth: 250, maxWidth: 520, flexShrink: 0, borderLeft: "1px solid var(--border-strong)", display: "flex", flexDirection: "column", minHeight: 0, background: "var(--bg)" }}>
+          {!editorMaximized && (
+          <div style={{
+            width: previewMaximized ? "auto" : "40%",
+            flex: previewMaximized ? 1 : undefined,
+            minWidth: previewMaximized ? 0 : 250,
+            maxWidth: previewMaximized ? "none" : 520,
+            flexShrink: previewMaximized ? 1 : 0,
+            borderLeft: previewMaximized ? "none" : "1px solid var(--border-strong)",
+            display: "flex", flexDirection: "column", minHeight: 0, background: "var(--bg)"
+          }}>
             <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "7px 12px", borderBottom: "1px solid var(--border-strong)", background: "var(--surface)", fontSize: 11 }}>
               <span style={{ fontWeight: 700, color: "var(--text-3)", letterSpacing: "0.5px" }}>PREVIEW</span>
               <div style={{ display: "flex", gap: 4 }}>
@@ -1016,6 +1059,19 @@ export function BatchWorkspace() {
                     ))}
                   </>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setMaximizedPane(previewMaximized ? null : "preview")}
+                  title={previewMaximized ? "Minimize preview window (Esc)" : "Maximize preview window"}
+                  style={{
+                    padding: "3px 8px", borderRadius: 4, fontSize: 10.5, cursor: "pointer", fontWeight: 600,
+                    border: previewMaximized ? "1px solid var(--accent)" : "1px solid var(--border-strong)",
+                    background: previewMaximized ? "var(--accent-soft)" : "var(--surface-2)",
+                    color: previewMaximized ? "var(--accent-strong)" : "var(--text-2)",
+                  }}
+                >
+                  {previewMaximized ? "⤡ Min" : "⤢ Max"}
+                </button>
               </div>
             </div>
 
@@ -1093,6 +1149,7 @@ export function BatchWorkspace() {
               )}
             </div>
           </div>
+          )}
         </div>
       </div>
     </div>
