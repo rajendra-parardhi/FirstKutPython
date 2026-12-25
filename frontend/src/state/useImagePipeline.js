@@ -232,6 +232,9 @@ export function useImagePipeline() {
       relevance: result.relevance_score || 0,
       coverage: result.coverage_score || 0,
       unresolved: result.unresolved_requirements || [],
+      coverage_details: result.coverage_details || null,
+      target_matched: result.target_matched,
+      retrieval_distance: result.retrieval_distance,
     });
 
     if (result.performance_metrics) {
@@ -389,6 +392,7 @@ export function useImagePipeline() {
           jobId: activeJobId,
           target,
           filename: selectedFile.name,
+          forceAi: Boolean(forceAi),
         }));
       } catch { /* ignore */ }
 
@@ -657,10 +661,15 @@ export function useImagePipeline() {
           .then((job) => {
             if (cancelled) return;
             const result = job.result || {};
-            applyPipelineResult(result);
+            const resumedMatch = applyPipelineResult(result);
             localStorage.removeItem("firstkut_active_single");
             setIsUiLoading(false);
-            setUiStatus(result.status || "Pipeline Execution Completed");
+            if (!activeSingle.forceAi && (resumedMatch === "PARTIAL_MATCH" || resumedMatch === "NO_MATCH")) {
+              setIsMatchModalOpen(true);
+              setUiStatus(`Retrieval match flagged: ${resumedMatch}. Review outputs or enrich repository.`);
+            } else {
+              setUiStatus(result.status || "Pipeline Execution Completed");
+            }
             recordRun({
               kind: "single",
               target: result.target || activeSingle.target,

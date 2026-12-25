@@ -38,6 +38,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")         # Limits CPU thread usage 
 
 import cv2, json, torch, re, io, base64, time, traceback, asyncio, threading, uuid
 import zipfile, tempfile, subprocess, sqlite3
+from collections import Counter
 from urllib.parse import urlparse
 import numpy as np
 import chromadb
@@ -670,94 +671,203 @@ def _component_html_usable(md) -> bool:
         'Code synthesis failed', 'Failed to extract', 'synthesis offline'))
 
 
-def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) -> Dict[str, Any]:
+def _component_usable_for_target(md, target: Optional[str] = None) -> bool:
+    """A candidate can be reused for `target` only when it has usable HTML,
+    usable target code AND a matching stored target (single source of truth for
+    both stage-4 classification and stage-5 cache reuse)."""
+    if not isinstance(md, dict) or not _component_html_usable(md):
+        return False
+    if target and str(md.get("target") or "flutter") != target:
+        return False
+    code = str(md.get("code") or md.get("flutter_code") or "").strip()
+    return _code_marker_free(code)
+
+
+def _parse_candidate_ir(md: dict) -> dict:
+    """Safely parse candidate metadata's stored DesignIR (old rows may be bad)."""
+    try:
+        parsed = json.loads((md or {}).get("json_data") or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _flatten_ir_nodes(ir: dict) -> list:
+    nodes = []
+
+    def walk(items):
+        for node in items or []:
+            if not isinstance(node, dict):
+                continue
+            nodes.append(node)
+            walk(node.get("children") or [])
+
+    if isinstance(ir, dict):
+        walk(ir.get("root_components") or [])
+    return nodes
+
+
+def _ir_text_tokens(nodes: list) -> set:
+    labels = []
+    for node in nodes:
+        label = node.get("label")
+        if isinstance(label, str) and label.strip():
+            labels.append(label)
+        for item in node.get("typography") or []:
+            if isinstance(item, (list, tuple)) and item and isinstance(item[0], str):
+                labels.append(item[0])
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                labels.append(item["text"])
+    tokens = set()
+    for label in labels:
+        tokens.update(re.findall(r"[a-z0-9]{2,}", label.lower()))
+    return tokens
+
+
+def _ir_colors(nodes: list) -> set:
+    colors = set()
+    for node in nodes:
+        color = str(node.get("hex_color") or "").strip().upper()
+        if re.fullmatch(r"#[0-9A-F]{6}", color):
+            colors.add(color)
+    return colors
+
+
+def _jaccard(a: set, b: set) -> float:
+    if not a and not b:
+        return 1.0
+    union = a | b
+    return len(a & b) / len(union) if union else 1.0
+
+
+def _coverage_from_irs(current_ir: dict, candidate_ir: dict):
+    """Recursive, count-aware coverage score in [0, 1].
+
+    0.70 * type F1 (multiset precision+recall over all recursive nodes)
+  + 0.20 * text token Jaccard (labels + typography)
+  + 0.10 * hex color Jaccard
+    Returns (coverage, unresolved_requirements, details).
+    """
+    current_nodes = _flatten_ir_nodes(current_ir)
+    candidate_nodes = _flatten_ir_nodes(candidate_ir)
+    if not current_nodes:
+        return 0.0, ["No elements in DesignIR"], {
+            "type_f1": 0.0, "type_precision": 0.0, "type_recall": 0.0,
+            "text_similarity": 0.0, "color_similarity": 0.0,
+            "required_elements": 0, "candidate_elements": len(candidate_nodes),
+        }
+
+    required_types = Counter(str(n.get("type") or "container") for n in current_nodes)
+    candidate_types = Counter(str(n.get("type") or "container") for n in candidate_nodes)
+    required_total = sum(required_types.values())
+    candidate_total = sum(candidate_types.values())
+    matched = sum(min(count, candidate_types.get(t, 0)) for t, count in required_types.items())
+    recall = matched / max(required_total, 1)
+    precision = matched / max(candidate_total, 1) if candidate_total else 0.0
+    type_f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+
+    text_similarity = _jaccard(_ir_text_tokens(current_nodes), _ir_text_tokens(candidate_nodes))
+    color_similarity = _jaccard(_ir_colors(current_nodes), _ir_colors(candidate_nodes))
+
+    coverage = 0.70 * type_f1 + 0.20 * text_similarity + 0.10 * color_similarity
+    coverage = max(0.0, min(1.0, coverage))
+
+    unresolved = []
+    for req_type, need in required_types.items():
+        have = candidate_types.get(req_type, 0)
+        if have < need:
+            unresolved.append(f"Unmatched element type: {req_type} (required {need}, found {have})")
+    details = {
+        "type_f1": round(type_f1, 3),
+        "type_precision": round(precision, 3),
+        "type_recall": round(recall, 3),
+        "text_similarity": round(text_similarity, 3),
+        "color_similarity": round(color_similarity, 3),
+        "required_elements": required_total,
+        "candidate_elements": candidate_total,
+    }
+    return coverage, unresolved, details
+
+
+def _no_match_result(req_types, summary, message_key=None):
+    return {
+        "relevance_score": 0.0,
+        "coverage_score": 0.0,
+        "retrieval_distance": None,
+        "target_matched": False,
+        "reusable_match": False,
+        "coverage_details": None,
+        "classification": "NO_MATCH",
+        "candidate": None,
+        "unresolved_requirements": req_types if req_types else (["UI Components Blueprint"] if message_key == "empty" else []),
+        "summary": summary,
+        "repo_revision": REPO_REVISION,
+    }
+
+
+def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str,
+                                       target: Optional[str] = None) -> Dict[str, Any]:
     try:
         current_ir = json.loads(ui_json_str) if isinstance(ui_json_str, str) else ui_json_str
     except Exception:
         current_ir = {}
+    if not isinstance(current_ir, dict):
+        current_ir = {}
 
-    components = current_ir.get("root_components", [])
-    total_elements = len(components)
-    req_types = [c.get("type", "container") for c in components]
+    root_components = current_ir.get("root_components", [])
+    req_types = [c.get("type", "container") for c in root_components if isinstance(c, dict)]
 
     # Verify if collection has indexed data
     count = collection.count()
     if count == 0:
-        return {
-            "relevance_score": 0.0,
-            "coverage_score": 0.0,
-            "classification": "NO_MATCH",
-            "candidate": None,
-            "unresolved_requirements": req_types if req_types else ["UI Components Blueprint"],
-            "summary": "Knowledge Repo has 0 indexed components.",
-            "repo_revision": REPO_REVISION,
-        }
+        return _no_match_result(req_types, "Knowledge Repo has 0 indexed components.", message_key="empty")
 
-    results = collection.query(query_embeddings=[query_emb.tolist()], n_results=min(5, count))
+    # Fetch a few more candidates so target filtering still has options.
+    results = collection.query(query_embeddings=[query_emb.tolist()], n_results=min(8, count))
+    if not results or not results.get("metadatas") or not results["metadatas"][0]:
+        return _no_match_result(req_types, "No matching candidate vectors found in Knowledge Repo.")
 
-    if not results or not results.get('metadatas') or not results['metadatas'][0]:
-        return {
-            "relevance_score": 0.0,
-            "coverage_score": 0.0,
-            "classification": "NO_MATCH",
-            "candidate": None,
-            "unresolved_requirements": req_types,
-            "summary": "No matching candidate vectors found in Knowledge Repo.",
-            "repo_revision": REPO_REVISION,
-        }
-
-    metadatas = [m for m in results['metadatas'][0] if m]
-    raw_distances = results.get('distances') or [[]]
-    distances = raw_distances[0] if raw_distances and raw_distances[0] else [0.2] * len(metadatas)
-
+    metadatas = [m for m in results["metadatas"][0] if m]
+    raw_distances = results.get("distances") or [[]]
+    distances = raw_distances[0] if raw_distances and raw_distances[0] else [2.0] * len(metadatas)
     if not metadatas:
-        return {
-            "relevance_score": 0.0,
-            "coverage_score": 0.0,
-            "classification": "NO_MATCH",
-            "candidate": None,
-            "unresolved_requirements": req_types,
-            "summary": "No candidate with usable metadata found in Knowledge Repo.",
-            "repo_revision": REPO_REVISION,
-        }
+        return _no_match_result(req_types, "No candidate with usable metadata found in Knowledge Repo.")
+    if len(distances) < len(metadatas):
+        distances = list(distances) + [2.0] * (len(metadatas) - len(distances))
+    hits = list(zip(metadatas, [float(d) for d in distances]))
 
-    # Prefer the nearest component that has usable code (html + flutter),
-    # then one with usable html alone; fall back to the nearest hit so
-    # relevance/coverage stay honest (stage 5 then routes to Gemini).
-    candidate, distance = None, 0.2
-    for predicate in (
-        lambda md: _component_html_usable(md) and str(md.get('flutter_code') or '').strip(),
-        _component_html_usable,
+    # Candidate selection priority (distance order preserved within each tier):
+    # 1) reusable for this target (usable HTML + target code + matching target)
+    # 2) target-matching usable HTML (code may need attention)
+    # 3) usable HTML from any target
+    # 4) nearest candidate with parseable DesignIR
+    # 5) nearest candidate at all (relevance/coverage stay honest -> Gemini path)
+    candidate, distance = None, 2.0
+    selectors = (
+        lambda md: _component_usable_for_target(md, target) and bool(_parse_candidate_ir(md).get("root_components")),
+        lambda md: _component_html_usable(md) and (not target or str(md.get("target") or "flutter") == target) and bool(_parse_candidate_ir(md).get("root_components")),
+        lambda md: _component_html_usable(md) and bool(_parse_candidate_ir(md).get("root_components")),
+        lambda md: bool(_parse_candidate_ir(md).get("root_components")),
         lambda md: True,
-    ):
-        for md, dist in zip(metadatas, distances):
+    )
+    for predicate in selectors:
+        for md, dist in hits:
             if predicate(md):
-                candidate, distance = md, float(dist)
+                candidate, distance = md, dist
                 break
         if candidate is not None:
             break
-   
-    # Normalized Cosine Relevance Score: [0.0 - 1.0]
+
+    # Normalized similarity: embeddings are L2-normalized so squared-L2 d = 2 - 2*cos
     relevance_score = max(0.0, min(1.0, 1.0 - (float(distance) / 2.0)))
-   
-    # Requirement coverage evaluation based on actual component structure
-    candidate_json = json.loads(candidate.get('json_data', '{}'))
-    candidate_elements = candidate_json.get("root_components", [])
-    candidate_types = [c.get("type", "container") for c in candidate_elements]
-   
-    unresolved = []
-    matched_count = 0
-    for req in req_types:
-        if req in candidate_types:
-            matched_count += 1
-        else:
-            unresolved.append(f"Unmatched element type: {req}")
 
-    coverage_score = float(matched_count / max(total_elements, 1))
-    coverage_score = max(0.0, min(1.0, coverage_score))
+    candidate_ir = _parse_candidate_ir(candidate)
+    coverage_score, unresolved, coverage_details = _coverage_from_irs(current_ir, candidate_ir)
+    target_matched = (not target) or (str(candidate.get("target") or "flutter") == target)
+    reusable = _component_usable_for_target(candidate, target)
 
-    # Threshold Classification:
-    if relevance_score >= 0.85 and coverage_score >= 0.90:
+    # FULL_MATCH requires a genuinely reusable, target-matching candidate.
+    if reusable and target_matched and relevance_score >= 0.85 and coverage_score >= 0.90:
         classification = "FULL_MATCH"
     elif relevance_score >= 0.60 or coverage_score >= 0.50:
         classification = "PARTIAL_MATCH"
@@ -767,11 +877,19 @@ def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) 
     return {
         "relevance_score": round(relevance_score, 3),
         "coverage_score": round(coverage_score, 3),
+        "retrieval_distance": round(float(distance), 4),
+        "target_matched": bool(target_matched),
+        "reusable_match": bool(reusable),
+        "coverage_details": coverage_details,
         "classification": classification,
         "candidate": candidate,
         "unresolved_requirements": unresolved,
         "repo_revision": REPO_REVISION,
-        "summary": f"IR Engine: {classification} (Rel: {round(relevance_score*100, 1)}%, Cov: {round(coverage_score*100, 1)}%)"
+        "summary": (
+            f"Retrieval: {classification} "
+            f"(Similarity: {round(relevance_score * 100, 1)}%, "
+            f"Coverage: {round(coverage_score * 100, 1)}%)"
+        ),
     }
 
 def step_1_sam(input_img):
@@ -1612,12 +1730,15 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
        
         # --- STAGE 4: IR ENGINE EVALUATION & CLASSIFICATION ---
         t_start = time.perf_counter()
-        ir_eval = evaluate_ir_coverage_and_relevance(comp_emb, ui_json)
+        ir_eval = evaluate_ir_coverage_and_relevance(comp_emb, ui_json, target=target)
         match_status = ir_eval["classification"]
         relevance_score = ir_eval["relevance_score"]
         coverage_score = ir_eval["coverage_score"]
         unresolved = ir_eval["unresolved_requirements"]
         candidate = ir_eval["candidate"]
+        coverage_details = ir_eval.get("coverage_details")
+        target_matched = ir_eval.get("target_matched")
+        retrieval_distance = ir_eval.get("retrieval_distance")
 
         t_duration = time.perf_counter() - t_start
         first_kut_logs.append({
@@ -1626,13 +1747,16 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "desc": ir_eval["summary"],
             "duration": round(t_duration, 3),
             "status": "Success",
-            "meta": f"Result: {match_status} | Rel: {int(relevance_score*100)}% | Cov: {int(coverage_score*100)}%"
+            "meta": f"Result: {match_status} | Sim: {int(relevance_score*100)}% | Cov: {int(coverage_score*100)}%"
         })
         partial.update({
             "ir_match_status": match_status,
             "relevance_score": relevance_score,
             "coverage_score": coverage_score,
             "unresolved_requirements": unresolved,
+            "coverage_details": coverage_details,
+            "target_matched": target_matched,
+            "retrieval_distance": retrieval_distance,
         })
 
         if evaluate_only:
@@ -1642,6 +1766,10 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
                 "relevance_score": relevance_score,
                 "coverage_score": coverage_score,
                 "unresolved_requirements": unresolved,
+                "coverage_details": coverage_details,
+                "target_matched": target_matched,
+                "retrieval_distance": retrieval_distance,
+                "target": target,
                 "json": ui_json,
                 "sam_preview": numpy_to_base64(viz),
                 "performance_metrics": {
@@ -1655,8 +1783,8 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
         refined_ir = None
         artifact_ref = None
         if (match_status == "FULL_MATCH" and candidate and not force_ai
-                and _component_html_usable(candidate)
-                and candidate.get("target", "flutter") == target):
+                and _component_usable_for_target(candidate, target)
+                and ir_eval.get("target_matched")):
             code = candidate.get("code") or candidate.get("flutter_code", "")
             html = candidate.get("html_code", "")
             model_used = "Knowledge-Repo-VectorDB"
@@ -1761,6 +1889,9 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "ir_match_status": match_status,
             "relevance_score": relevance_score,
             "coverage_score": coverage_score,
+            "coverage_details": coverage_details,
+            "target_matched": target_matched,
+            "retrieval_distance": retrieval_distance,
             "unresolved_requirements": unresolved,
             "model_used": model_used,
             "reasoning": reasoning,
@@ -2836,6 +2967,9 @@ def _save_screen_artifacts(project_dir: Path, index: int, filename: str, content
         "reasoning": result.get("reasoning"),
         "relevance_score": result.get("relevance_score"),
         "coverage_score": result.get("coverage_score"),
+        "coverage_details": result.get("coverage_details"),
+        "target_matched": result.get("target_matched"),
+        "retrieval_distance": result.get("retrieval_distance"),
         "unresolved_requirements": result.get("unresolved_requirements") or [],
     }
 

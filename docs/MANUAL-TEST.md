@@ -72,7 +72,15 @@ rebuilt/redeployed with the new `VITE_API_URL`.
    - For **Flutter**, **Open in Live Playground** opens DartPad and sends the source.
    - `HTML / CSS` sub-tab shows the internal companion HTML used only for verification.
 6. **Copy** buttons show a small toast (“Copied to clipboard”) instead of a browser alert.
-7. **Partial results:** if a run fails at a later stage (e.g. temporarily stop network/use a
+7. **PARTIAL_MATCH / NO_MATCH prompt:** if the retrieval match is not full, an **Insufficient
+   Retrieval Match** modal appears after the run with Status, Retrieval Similarity, Design
+   Coverage, target-mismatch note (when applicable), and missing element types.
+   - **Yes, Build/Update Repo** closes it and opens the Knowledge Base modal for enrichment.
+   - **No, Continue with AI** closes it and reruns with `force_ai` (skips repo reuse).
+   - Accuracy Check now labels these as **Retrieval Match Telemetry** (Retrieval Similarity vs
+     Design Coverage) plus a coverage breakdown (types precision/recall, text, colors, element
+     counts) and clearly separates them from **CLIP Visual Similarity**.
+8. **Partial results:** if a run fails at a later stage (e.g. temporarily stop network/use a
    bad image), earlier outputs (SAM/OCR/JSON) should still appear and the status bar should
    say “Partial result — …”. (Optional; only if you can trigger a failure.)
 

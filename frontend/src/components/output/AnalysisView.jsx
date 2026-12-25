@@ -67,6 +67,9 @@ export function AnalysisView() {
         relevance: Number(screen.relevance_score || 0),
         coverage: Number(screen.coverage_score || 0),
         unresolved: screen.unresolved_requirements || [],
+        coverage_details: screen.coverage_details || null,
+        target_matched: screen.target_matched,
+        retrieval_distance: screen.retrieval_distance,
       } : null)
     : irEvaluationResult;
 
@@ -272,21 +275,36 @@ export function AnalysisView() {
                         borderRadius: "8px",
                         padding: "16px"
                       }}>
-                        <h4 style={{ color: "var(--accent)", margin: "0 0 10px 0" }}>Accuracy &amp; Match Telemetry</h4>
+                        <h4 style={{ color: "var(--accent)", margin: "0 0 10px 0" }}>Retrieval Match Telemetry</h4>
                         <div className="stat-grid-3">
                           <div>
                             <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>STATUS</span>
                             <div style={{ fontWeight: "bold", color: irEval.status === "FULL_MATCH" ? "var(--success)" : "var(--warning)" }}>{irEval.status}</div>
                           </div>
                           <div>
-                            <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>RELEVANCE SCORE</span>
+                            <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>RETRIEVAL SIMILARITY</span>
                             <div style={{ fontWeight: "bold", color: "var(--accent)" }}>{Math.round(irEval.relevance * 100)}%</div>
                           </div>
                           <div>
-                            <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>COVERAGE SCORE</span>
+                            <span style={{ fontSize: "10.5px", color: "var(--text-3)" }}>DESIGN COVERAGE</span>
                             <div style={{ fontWeight: "bold", color: "var(--accent)" }}>{Math.round(irEval.coverage * 100)}%</div>
                           </div>
                         </div>
+                        <p style={{ margin: "10px 0 0 0", fontSize: "10.5px", color: "var(--text-3)", lineHeight: 1.45 }}>
+                          Repo-retrieval match, not generated-code accuracy: <strong>Retrieval similarity</strong> is the
+                          embedding match to the closest usable stored component (target-aware); <strong>Design coverage</strong> is
+                          recursive element-type F1 (70%) + text-token overlap (20%) + color overlap (10%).
+                          {irEval.target_matched === false ? " The stored candidate has a different target framework, so it cannot be reused." : ""}
+                        </p>
+                        {irEval.coverage_details && (
+                          <div style={{ marginTop: "8px", fontSize: "10.5px", color: "var(--text-2)", lineHeight: 1.45 }}>
+                            <strong>Coverage breakdown:</strong> types {Math.round((irEval.coverage_details.type_f1 || 0) * 100)}%
+                            {" "}(precision {Math.round((irEval.coverage_details.type_precision || 0) * 100)}% / recall {Math.round((irEval.coverage_details.type_recall || 0) * 100)}%)
+                            {" • "}text {Math.round((irEval.coverage_details.text_similarity || 0) * 100)}%
+                            {" • "}colors {Math.round((irEval.coverage_details.color_similarity || 0) * 100)}%
+                            {" • "}elements {irEval.coverage_details.required_elements} vs {irEval.coverage_details.candidate_elements}
+                          </div>
+                        )}
                         {irEval.unresolved && irEval.unresolved.length > 0 && (
                           <div style={{ borderTop: "1px dashed var(--border-strong)", paddingTop: "8px" }}>
                             <span style={{ fontSize: "10px", color: "var(--danger)", fontWeight: "bold" }}>UNRESOLVED REQUIREMENTS:</span>
@@ -335,9 +353,9 @@ export function AnalysisView() {
                           </div>
 
                           <div style={{ textAlign: "left" }}>
-                            <h4 style={{ color: "var(--accent)", margin: "0 0 5px 0" }}>Semantic Visual Verification</h4>
+                            <h4 style={{ color: "var(--accent)", margin: "0 0 5px 0" }}>CLIP Visual Similarity</h4>
                             <p style={{ color: "var(--text-3)", fontSize: "12px", margin: "0", maxWidth: "400px" }}>
-                              Evaluates structural similarities and color themes between original source inputs and compiled HTML outputs.
+                              Compares the original screenshot with the rendered companion HTML (independent of the retrieval scores above).
                             </p>
                           </div>
                         </div>
@@ -386,7 +404,7 @@ export function AnalysisView() {
 
                     <div className="similarity-card" style={{ width: "100%" }}>
                       <h3 style={{ marginBottom: "15px", color: "var(--text)", fontSize: "14px" }}>
-                        {isBatch ? "Screen Matching & Retrieval Log" : "Design Matching & Retrieval Log"}
+                        {isBatch ? "Screen Retrieval Match Log" : "Retrieval Match Log"}
                       </h3>
                       <pre style={{
                         backgroundColor: "var(--surface)",

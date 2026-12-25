@@ -8,6 +8,9 @@ export function MatchModal() {
     <>
       {isMatchModalOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Insufficient retrieval match"
           style={{
             position: "fixed",
             top: 0,
@@ -35,15 +38,26 @@ export function MatchModal() {
             }}
           >
             <h3 style={{ margin: "0 0 12px 0", color: "var(--warning)", fontSize: "16px" }}>
-              ⚠️ Insufficient Retrieval Coverage
+              ⚠️ Insufficient Retrieval Match
             </h3>
            
             <p style={{ fontSize: "13px", lineHeight: "1.5", color: "var(--text-2)" }}>
-              The Knowledge Repo does not contain enough matching evidence for this request.
+              The Knowledge Repo does not contain a sufficiently matching reusable component for this request.
               <br /><br />
               <strong>Status:</strong> {irEvaluationResult?.status}
               <br />
-              <strong>Relevance Score:</strong> {Math.round((irEvaluationResult?.relevance || 0) * 100)}% | <strong>Coverage:</strong> {Math.round((irEvaluationResult?.coverage || 0) * 100)}%
+              <strong>Retrieval Similarity:</strong> {Math.round((irEvaluationResult?.relevance || 0) * 100)}% | <strong>Design Coverage:</strong> {Math.round((irEvaluationResult?.coverage || 0) * 100)}%
+              {irEvaluationResult?.target_matched === false && (
+                <>
+                  <br /><span style={{ color: "var(--warning)" }}>The closest stored component is for a different target framework and cannot be reused.</span>
+                </>
+              )}
+              {irEvaluationResult?.unresolved?.length > 0 && (
+                <>
+                  <br /><strong>Missing elements:</strong> {irEvaluationResult.unresolved.slice(0, 3).join("; ")}
+                  {irEvaluationResult.unresolved.length > 3 ? ` (+${irEvaluationResult.unresolved.length - 3} more)` : ""}
+                </>
+              )}
               <br /><br />
               Would you like to build or enrich the Knowledge Repo before proceeding?
             </p>
