@@ -124,6 +124,7 @@ M4: T5 debt + T6 KB query (T6 independent — can slip earlier)
 - Token budget: Tier 4 (+~1K input) + companion HTML output vs wire-format savings — `tokens_per_json` metric (T0) tells us where we land.
 - Monaco bundle size (default CDN loader; self-host via vite plugin only if offline matters).
 - RunPod A5000 capacity for long batches (host was full for A40; A5000 currently up: pod `k6ldvp360t6at8`).
+- **Standing pod policy:** start/create only **A5000 (24 GB) or smaller/cheaper GPUs** in CA-MTL-1 (avoid A40+ unless explicitly approved); stop pods between runs; if the pod id changes, rebuild/redeploy Netlify with the new URL.
 - Batch cap (~20) protects the queue; `PIPELINE_LOCK` redesign (T2) improves it further.
 
 ## 5. Deferred / out of scope (v1)

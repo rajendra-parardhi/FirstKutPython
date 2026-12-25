@@ -5,13 +5,22 @@ Last updated: 2026-12-25
 ## Live environment (current)
 
 - **Frontend:** https://firstkut-ui.netlify.app
-- **Backend (RunPod proxy):** https://5dvmxgtgw6lfeo-8000.proxy.runpod.net
-- **Pod:** `5dvmxgtgw6lfeo` (`firstkut-api-v3`, NVIDIA A40, CA-MTL-1, ~$0.59/hr) — **running now**.
-- **Health check:** https://5dvmxgtgw6lfeo-8000.proxy.runpod.net/health → should return JSON with `"status":"ok"`, `"device":"cuda"`, `"gemini_configured":true`, and the 7 `stages` names.
+- **Backend (RunPod proxy):** https://5dvmxgtgw6lfeo-8000.proxy.runpod.net (Netlify is currently baked to this URL).
+- **Pod status:** all pods are currently **EXITED / stopped** (no GPU compute billing):
+  - `5dvmxgtgw6lfeo` (`firstkut-api-v3`, NVIDIA A40, CA-MTL-1, ~$0.59/hr) — the URL Netlify currently uses
+  - `k6ldvp360t6at8` (`firstkut-api`, NVIDIA RTX A5000 24 GB, ~$0.27/hr) — original A5000 pod
+  - `n0rvh23tr8v35g` (`firstkut-api-v2`, NVIDIA A40) — stopped
+- **Health check (when running):** https://5dvmxgtgw6lfeo-8000.proxy.runpod.net/health → JSON with `"status":"ok"`, `"device":"cuda"`, `"gemini_configured":true`, `"provider"`, `"code_model"`, and the 7 `stages` names.
 
-> Cost note: this pod bills while RUNNING. Stop it from the RunPod console when you are done
-> (or ask the assistant). Keep this pod id in mind — earlier pods are stopped:
-> `k6ldvp360t6at8` (A5000, host often full), `n0rvh23tr8v35g` (A40).
+> **Pod GPU policy (standing instruction):** next time the pod is started/created, use
+> **NVIDIA RTX A5000 (24 GB) or smaller/cheaper** in CA-MTL-1 (prefer starting the existing
+> A5000 pod `k6ldvp360t6at8` when its host has capacity; otherwise try A5000 / RTX 4090 / L4 /
+> 16 GB cards). Do **not** start or create an A40 or larger GPU unless the user explicitly
+> approves. If the active pod id differs from `5dvmxgtgw6lfeo`, the frontend must be rebuilt /
+> redeployed with the new pod URL (Netlify URL is baked at build time).
+
+> Cost note: pods bill while RUNNING. Stop the pod from the RunPod console when you are done
+> (or ask the assistant).
 
 If the site shows **“pod asleep?” / backend unreachable**, start the pod in the RunPod
 console (or ask the assistant), wait until `/health` is OK, then click the red status dot
