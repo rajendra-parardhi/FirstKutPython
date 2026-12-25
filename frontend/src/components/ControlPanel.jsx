@@ -120,6 +120,7 @@ export function ControlPanel() {
              
               {/* T4: COMPILE TARGET SELECTOR — first control, required before Run */}
               <div
+                className="cp-target"
                 style={{
                   flexShrink: 0,
                   padding: "10px 12px",
@@ -177,6 +178,7 @@ export function ControlPanel() {
               {/* T7: MODEL SETTINGS */}
               <button
                 type="button"
+                className="cp-model-settings"
                 onClick={() => setIsModelSettingsOpen(true)}
                 title="View or change the active code-generation model"
                 style={{
@@ -236,6 +238,7 @@ export function ControlPanel() {
               {/* T4: HEALTH / POD ASLEEP STATE */}
               {health?.status === "down" && (
                 <div
+                  className="cp-health"
                   style={{
                     flexShrink: 0,
                     padding: "10px 12px",
@@ -277,6 +280,7 @@ export function ControlPanel() {
 
               {/* KNOWLEDGE REPO BUTTON */}
               <button
+                className="cp-kb"
                 onClick={() => setIsKnowledgeBaseOpen(true)}
                 style={{
                   width: "100%",
@@ -313,7 +317,7 @@ export function ControlPanel() {
 
               {/* Terminal Log Container */}
               <div
-                className="terminal-log"
+                className="terminal-log cp-logs"
                 style={{
                   display: "flex",
                   flexDirection: "column",
@@ -515,7 +519,7 @@ export function ControlPanel() {
               </div>
 
               {/* DUAL FILE UPLOAD: SINGLE IMAGE OR .ZIP ARCHIVE */}
-              <div className="upload-wrapper" style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
+              <div className="upload-wrapper cp-upload" style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
                 <label className="file-upload-label" style={{ opacity: isUnzipping ? 0.7 : 1 }}>
                   <input
                     type="file"
@@ -558,7 +562,7 @@ export function ControlPanel() {
               </div>
 
               {imagePreview && (
-                <div className="source-preview-container" style={{ flexShrink: 0 }}>
+                <div className="source-preview-container cp-preview" style={{ flexShrink: 0 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
                     <h4 style={{ margin: 0 }}>Uploaded Input Image:</h4>
                     {selectedFile && (
@@ -579,7 +583,7 @@ export function ControlPanel() {
               <button
                 onClick={() => handleProcessUiPipeline(false)}
                 disabled={controlsLocked || !selectedFile}
-                className={`process-button ${isUiLoading ? "btn-loading" : ""}`}
+                className={`process-button cp-run ${isUiLoading ? "btn-loading" : ""}`}
                 style={{ flexShrink: 0, marginTop: "8px" }}
               >
                 {isUiLoading ? "Running Pipeline Engine..." : `Run ${targetMeta.label} Pipeline`}
@@ -587,7 +591,7 @@ export function ControlPanel() {
 
               {/* T4: BATCH RUN (all screens in the loaded ZIP) */}
               {zipSourceFile && (
-                <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div className="cp-batch" style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
                   <button
                     type="button"
                     onClick={handleRunBatch}
@@ -635,7 +639,7 @@ export function ControlPanel() {
 
               {/* T4: RUN HISTORY (localStorage) — collapsible */}
               {runHistory.length > 0 && (
-                <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div className="cp-recent" style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
                   <button
                     type="button"
                     onClick={toggleRecentRuns}

@@ -747,23 +747,25 @@ export function BatchWorkspace() {
       </div>
 
       {/* Main 3-column area */}
-      <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
+      <div className="ws-layout" style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
         {/* LEFT: screens gallery + analysis artifacts */}
         {showSideColumns && (
-        <div style={{ width: 236, flexShrink: 0, borderRight: "1px solid var(--border-strong)", overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="ws-left" style={{ width: 236, flexShrink: 0, borderRight: "1px solid var(--border-strong)", overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-3)", letterSpacing: "0.6px" }}>
             SCREENS ({screens.length})
           </div>
-          {screens.map((screen) => (
-            <ScreenThumb
-              key={screen.index}
-              projectId={projectId}
-              screen={screen}
-              active={screen.index === selectedScreenIndex}
-              onClick={() => selectScreen(screen.index)}
-              targetLabel={projectTargetMeta.label}
-            />
-          ))}
+          <div className="ws-screens">
+            {screens.map((screen) => (
+              <ScreenThumb
+                key={screen.index}
+                projectId={projectId}
+                screen={screen}
+                active={screen.index === selectedScreenIndex}
+                onClick={() => selectScreen(screen.index)}
+                targetLabel={projectTargetMeta.label}
+              />
+            ))}
+          </div>
 
           {selectedScreen && (
             <div style={{ marginTop: 10, borderTop: "1px solid var(--border-strong)", paddingTop: 10 }}>
@@ -828,7 +830,7 @@ export function BatchWorkspace() {
 
         {/* MIDDLE: file tree */}
         {showSideColumns && (
-        <div style={{ width: 224, flexShrink: 0, borderRight: "1px solid var(--border-strong)", overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="ws-tree" style={{ width: 224, flexShrink: 0, borderRight: "1px solid var(--border-strong)", overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 12 }}>
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--text-3)", letterSpacing: "0.6px", marginBottom: 6 }}>
               SCAFFOLD FILES ({scaffoldFiles.length})
@@ -898,10 +900,10 @@ export function BatchWorkspace() {
         )}
 
         {/* RIGHT: editor + preview */}
-        <div style={{ flex: 1, minWidth: 0, display: "flex", minHeight: 0 }}>
+        <div className="ws-main" style={{ flex: 1, minWidth: 0, display: "flex", minHeight: 0 }}>
           {/* Editor column */}
           {!previewMaximized && (
-          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+          <div className="ws-editor" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
             <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", padding: "7px 12px", borderBottom: "1px solid var(--border-strong)", background: "var(--surface)", fontSize: 11.5 }}>
               <span style={{ fontFamily: "monospace", color: "var(--text-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320 }} title={selectedPath || ""}>
                 {selectedPath || "Select a file"}
@@ -1007,7 +1009,7 @@ export function BatchWorkspace() {
 
           {/* Preview column */}
           {!editorMaximized && (
-          <div style={{
+          <div className="ws-preview" style={{
             width: previewMaximized ? "auto" : "40%",
             flex: previewMaximized ? 1 : undefined,
             minWidth: previewMaximized ? 0 : 250,
