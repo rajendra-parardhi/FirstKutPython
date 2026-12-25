@@ -101,7 +101,7 @@ export function useImagePipeline() {
   const [zipSearchQuery, setZipSearchQuery] = useState("");
 
   // Output Main Tabs & Sub-Tabs
-  const [activeUiTab, setActiveUiTab] = useState("analysis"); // "analysis" | "generated_code" | "workspace"
+  const [activeUiTab, setActiveUiTab] = useState("workspace"); // "workspace" (first tab) | "analysis"
   const [activeAnalysisSubTab, setActiveAnalysisSubTab] = useState("sam"); // "sam" | "ocr" | "colors" | "json" | "similarity"
   const [activeCodeSubTab, setActiveCodeSubTab] = useState("flutter"); // target code | legacy "html"
   const [isSideBySidePreview, setIsSideBySidePreview] = useState(true); // Toggle Code + Live Preview split
@@ -356,6 +356,8 @@ export function useImagePipeline() {
   // ==========================================
   const handleProcessUiPipeline = async (forceAi = false) => {
     if (!selectedFile || isUiLoading) return; // double-click guard
+    // Single-image results are viewed in Image Analysis (the main tab hidden now is Code & Preview).
+    setActiveUiTab("analysis");
     setIsUiLoading(true);
     setUiPerformanceMetrics(null);
     setUiStatus(forceAi ? "Synthesizing code layout with AI Orchestration..." : "Evaluating IR Retrieval against Knowledge Repo...");
@@ -664,6 +666,7 @@ export function useImagePipeline() {
             const resumedMatch = applyPipelineResult(result);
             localStorage.removeItem("firstkut_active_single");
             setIsUiLoading(false);
+            setActiveUiTab("analysis");
             if (!activeSingle.forceAi && (resumedMatch === "PARTIAL_MATCH" || resumedMatch === "NO_MATCH")) {
               setIsMatchModalOpen(true);
               setUiStatus(`Retrieval match flagged: ${resumedMatch}. Review outputs or enrich repository.`);
