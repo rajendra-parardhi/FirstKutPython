@@ -1371,6 +1371,12 @@ body {
   gap: 8px;
 }
 
+.tabs-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .split-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1402,7 +1408,8 @@ body {
   .stat-grid-3 {
     grid-template-columns: 1fr 1fr;
   }
-  .tabs-4 {
+  .tabs-4,
+  .tabs-5 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .code-split.split {
@@ -1413,4 +1420,37 @@ body {
     border-right: none;
     border-bottom: 1px solid var(--border-strong);
   }
+}
+/* ── T4: loading spinners & progress animations ─────────────────────────── */
+@keyframes fk-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes fk-pulse-bar {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.spin-ring {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: fk-spin 0.7s linear infinite;
+}
+.btn-loading {
+  position: relative;
+}
+.btn-loading::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  vertical-align: -1px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: fk-spin 0.7s linear infinite;
 }

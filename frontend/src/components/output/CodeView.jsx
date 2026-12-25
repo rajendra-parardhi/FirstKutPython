@@ -1,8 +1,11 @@
 import React, { useContext } from "react";
 import { AppCtx } from "../../context/AppCtx";
+import { getTarget } from "../../targets";
+import { LazyReactLivePreview } from "../workspace/LazyReactLivePreview";
 
 export function CodeView() {
-  const { activeCodeSubTab, isSideBySidePreview, uiFlutterOutput, uiHtmlOutput, htmlRenderPreview, openInDartPad } = useContext(AppCtx);
+  const { activeCodeSubTab, isSideBySidePreview, uiFlutterOutput, uiHtmlOutput, htmlRenderPreview, openInDartPad, target } = useContext(AppCtx);
+  const targetMeta = getTarget(target);
 
   return (
     <>
@@ -37,7 +40,7 @@ export function CodeView() {
                         ) : (
                           <div className="empty-state">
                             <span className="empty-icon"></span>
-                            <p>Generated Dart/Flutter widgets implementation code will render here.</p>
+                            <p>Generated {targetMeta.label} implementation code will render here.</p>
                           </div>
                         )
                       )}
@@ -65,7 +68,13 @@ export function CodeView() {
                           flexShrink: 0
                         }}>
                           <span>LIVE COMPILER PREVIEW</span>
-                          <span>{activeCodeSubTab === "html" ? "Live Web Preview" : "Mobile App Preview"}</span>
+                          <span>
+                            {activeCodeSubTab === "html"
+                              ? "Live Web Preview"
+                              : target === "react_js"
+                                ? "Live React Preview"
+                                : `${targetMeta.label} Preview`}
+                          </span>
                         </div>
 
                         {/* Preview Scrollable Viewport */}
@@ -90,8 +99,13 @@ export function CodeView() {
                                 <p>Awaiting HTML code generation to mount live preview...</p>
                               </div>
                             )
+                          ) : target === "react_js" && uiFlutterOutput ? (
+                            /* Live editable React preview (babel-standalone iframe) */
+                            <div style={{ height: "100%", minHeight: "520px", borderRadius: "6px", overflow: "hidden", border: "1px solid var(--border-strong)", background: "#fff" }}>
+                              <LazyReactLivePreview code={uiFlutterOutput} height="100%" />
+                            </div>
                           ) : (
-                            /* Flutter Preview Pane */
+                            /* Flutter / React Native preview pane */
                             <div style={{ display: "flex", flexDirection: "column", gap: "14px", minHeight: "min-content" }}>
                               {htmlRenderPreview ? (
                                 <div style={{ background: "var(--surface-2)", padding: "14px", borderRadius: "8px", border: "1px solid var(--border-strong)", textAlign: "center" }}>
@@ -112,34 +126,43 @@ export function CodeView() {
                                 </div>
                               )}
 
-                              <div style={{ background: "var(--surface)", padding: "16px", borderRadius: "8px", border: "1px solid var(--border-strong)", color: "var(--text-2)", fontSize: "12px", lineHeight: "1.5" }}>
-                                <h4 style={{ color: "var(--accent)", margin: "0 0 6px 0", fontSize: "13px" }}>⚡ Interactive Flutter Sandbox</h4>
-                                <p style={{ margin: "0 0 12px 0", color: "var(--text-3)" }}>
-                                  Flutter widgets compile through the Skia/Impeller engine. Launch the interactive editor in DartPad to test and interact with this widget in real-time:
-                                </p>
-                                <button
-                                  onClick={openInDartPad}
-                                  disabled={!uiFlutterOutput}
-                                  style={{
-                                    width: "100%",
-                                    padding: "10px 14px",
-                                    borderRadius: "5px",
-                                    background: "var(--accent-hover)",
-                                    color: "var(--on-accent)",
-                                    border: "none",
-                                    fontWeight: "bold",
-                                    fontSize: "12px",
-                                    cursor: uiFlutterOutput ? "pointer" : "not-allowed",
-                                    opacity: uiFlutterOutput ? 1 : 0.5,
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    gap: "8px"
-                                  }}
-                                >
-                                  <span></span> Open in Live Playground
-                                </button>
-                              </div>
+                              {target === "flutter" ? (
+                                <div style={{ background: "var(--surface)", padding: "16px", borderRadius: "8px", border: "1px solid var(--border-strong)", color: "var(--text-2)", fontSize: "12px", lineHeight: "1.5" }}>
+                                  <h4 style={{ color: "var(--accent)", margin: "0 0 6px 0", fontSize: "13px" }}>⚡ Interactive Flutter Sandbox</h4>
+                                  <p style={{ margin: "0 0 12px 0", color: "var(--text-3)" }}>
+                                    Flutter widgets compile through the Skia/Impeller engine. Launch the interactive editor in DartPad to test and interact with this widget in real-time:
+                                  </p>
+                                  <button
+                                    onClick={openInDartPad}
+                                    disabled={!uiFlutterOutput}
+                                    style={{
+                                      width: "100%",
+                                      padding: "10px 14px",
+                                      borderRadius: "5px",
+                                      background: "var(--accent-hover)",
+                                      color: "var(--on-accent)",
+                                      border: "none",
+                                      fontWeight: "bold",
+                                      fontSize: "12px",
+                                      cursor: uiFlutterOutput ? "pointer" : "not-allowed",
+                                      opacity: uiFlutterOutput ? 1 : 0.5,
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      gap: "8px"
+                                    }}
+                                  >
+                                    <span></span> Open in Live Playground
+                                  </button>
+                                </div>
+                              ) : (
+                                <div style={{ background: "var(--surface)", padding: "16px", borderRadius: "8px", border: "1px solid var(--border-strong)", color: "var(--text-2)", fontSize: "12px", lineHeight: "1.5" }}>
+                                  <h4 style={{ color: "var(--accent)", margin: "0 0 6px 0", fontSize: "13px" }}>React Native preview</h4>
+                                  <p style={{ margin: 0, color: "var(--text-3)" }}>
+                                    React Native components render in a simulator/device. The rendered mockup above shows the stage-6 visual alignment snapshot; open the Project Workspace to edit the scaffold screens.
+                                  </p>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>

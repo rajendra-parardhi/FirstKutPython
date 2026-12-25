@@ -20,6 +20,8 @@ __pycache__/
 *$py.class
 *.log
 *.so
+# Sample SQLite database used for local experiments (never commit)
+backend/ecommerce.db
 
 # Runtime data -> lives on the /data volume (Runpod), never in the repo
 backend/data/

@@ -1,5 +1,13 @@
 import React, { useContext } from "react";
 import { AppCtx } from "../context/AppCtx";
+import { TARGETS, getTarget } from "../targets";
+
+function etaLabel(sec) {
+  if (sec === null || sec === undefined) return "calculating…";
+  const s = Math.max(0, Math.round(Number(sec)));
+  if (s < 60) return `~${s}s`;
+  return `~${Math.floor(s / 60)}m ${s % 60}s`;
+}
 
 export function ControlPanel() {
   const {
@@ -7,6 +15,7 @@ export function ControlPanel() {
     imagePreview,
     isUiLoading,
     zipImages,
+    zipSourceFile,
     setIsZipModalOpen,
     isUnzipping,
     uiStatus,
@@ -20,7 +29,24 @@ export function ControlPanel() {
     formatFileSize,
     handleUiFileChange,
     handleProcessUiPipeline,
+    target,
+    setTarget,
+    batchState,
+    handleRunBatch,
+    handleCancelBatch,
+    health,
+    recheckHealth,
+    runHistory,
+    openInWorkspace,
   } = useContext(AppCtx);
+
+  const targetMeta = getTarget(target);
+  const batchRunning = batchState?.status === "running" || batchState?.status === "starting";
+  const progress = batchState?.progress || {};
+  const processed = Number(progress.processed || 0);
+  const total = Number(progress.total || 0);
+  const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  const controlsLocked = isUiLoading || batchRunning || isUnzipping;
 
   return (
     <>
@@ -32,6 +58,104 @@ export function ControlPanel() {
             {/* Scrollable Container Body Wrapper */}
             <div className="panel-body" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>
              
+              {/* T4: COMPILE TARGET SELECTOR — first control, required before Run */}
+              <div
+                style={{
+                  flexShrink: 0,
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid var(--border-strong)",
+                  background: "var(--surface)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: "10.5px", fontWeight: "bold", letterSpacing: "0.7px", color: "var(--text-3)" }}>
+                    COMPILE TARGET
+                  </span>
+                  <span style={{ fontSize: "10.5px", color: "var(--accent-strong)" }}>{targetMeta.hint}</span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
+                  {TARGETS.map((t) => {
+                    const active = target === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={controlsLocked}
+                        onClick={() => setTarget(t.id)}
+                        title={`${t.label} — ${t.hint}`}
+                        style={{
+                          padding: "8px 4px",
+                          borderRadius: "6px",
+                          cursor: controlsLocked ? "not-allowed" : "pointer",
+                          opacity: controlsLocked && !active ? 0.55 : 1,
+                          background: active ? "var(--accent-soft)" : "var(--surface-2)",
+                          color: active ? "var(--accent-strong)" : "var(--text-2)",
+                          border: active ? "1px solid var(--accent)" : "1px solid var(--border-strong)",
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: "3px",
+                          fontSize: "11.5px",
+                          fontWeight: active ? 700 : 500,
+                        }}
+                      >
+                        <span>{t.label}</span>
+                        <span style={{ fontSize: "9px", opacity: 0.8, fontWeight: 600 }}>{t.badge}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div style={{ fontSize: "10px", color: "var(--text-3)", lineHeight: 1.4 }}>
+                  Used for single runs, batch runs and recompiles. HTML/CSS is emitted only as an internal companion artifact.
+                </div>
+              </div>
+
+              {/* T4: HEALTH / POD ASLEEP STATE */}
+              {health?.status === "down" && (
+                <div
+                  style={{
+                    flexShrink: 0,
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    border: "1px solid var(--danger)",
+                    background: "var(--bg)",
+                    color: "var(--text-2)",
+                    fontSize: "11.5px",
+                    lineHeight: 1.45,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                  }}
+                >
+                  <div>
+                    <strong style={{ color: "var(--danger)" }}>Backend unreachable.</strong>{" "}
+                    The pod may be asleep or stopped — wake/start it, then retry.
+                    {health.error ? <span style={{ display: "block", fontSize: 10.5, color: "var(--text-3)", marginTop: 4 }}>{health.error}</span> : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={recheckHealth}
+                    style={{
+                      alignSelf: "flex-start",
+                      padding: "5px 12px",
+                      borderRadius: "5px",
+                      border: "1px solid var(--accent)",
+                      background: "var(--surface-2)",
+                      color: "var(--accent-strong)",
+                      fontSize: "11px",
+                      fontWeight: "bold",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Retry health check
+                  </button>
+                </div>
+              )}
+
               {/* KNOWLEDGE REPO BUTTON */}
               <button
                 onClick={() => setIsKnowledgeBaseOpen(true)}
@@ -317,12 +441,111 @@ export function ControlPanel() {
 
               <button
                 onClick={() => handleProcessUiPipeline(false)}
-                disabled={isUiLoading || !selectedFile || isUnzipping}
+                disabled={controlsLocked || !selectedFile}
                 className={`process-button ${isUiLoading ? "btn-loading" : ""}`}
                 style={{ flexShrink: 0, marginTop: "8px" }}
               >
-                {isUiLoading ? "Running Pipeline Engine..." : "Run Code Engine Pipeline"}
+                {isUiLoading ? "Running Pipeline Engine..." : `Run ${targetMeta.label} Pipeline`}
               </button>
+
+              {/* T4: BATCH RUN (all screens in the loaded ZIP) */}
+              {zipSourceFile && (
+                <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
+                  <button
+                    type="button"
+                    onClick={handleRunBatch}
+                    disabled={controlsLocked}
+                    className={`process-button ${batchRunning ? "btn-loading" : ""}`}
+                    style={{
+                      marginTop: 0,
+                      background: "var(--accent-hover)",
+                    }}
+                  >
+                    {batchRunning
+                      ? "Batch Pipeline Running..."
+                      : `▶ Run All ${zipImages.length || ""} Screens as ${targetMeta.label}`}
+                  </button>
+                  {batchRunning && (
+                    <div style={{ padding: "9px 10px", borderRadius: "7px", border: "1px solid var(--accent-border)", background: "var(--bg)", fontSize: "11px", color: "var(--text-2)", display: "flex", flexDirection: "column", gap: "6px" }}>
+                      <div style={{ height: 8, background: "var(--surface-2)", borderRadius: 999, overflow: "hidden" }}>
+                        <div style={{ width: total > 0 ? `${pct}%` : "35%", height: "100%", background: "var(--accent)", transition: "width 0.4s ease" }} />
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                        <span>{processed}/{total || "?"} screens{progress.current_file ? ` • ${progress.current_file}` : ""}</span>
+                        <span>ETA {etaLabel(progress.eta_sec)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCancelBatch}
+                        style={{
+                          alignSelf: "flex-start",
+                          padding: "4px 10px",
+                          borderRadius: "5px",
+                          border: "none",
+                          background: "var(--danger)",
+                          color: "#fff",
+                          fontSize: "10.5px",
+                          fontWeight: "bold",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Cancel batch
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* T4: RUN HISTORY (localStorage) */}
+              {runHistory.length > 0 && (
+                <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
+                  <div style={{ fontSize: "10.5px", fontWeight: "bold", letterSpacing: "0.7px", color: "var(--text-3)" }}>
+                    RECENT RUNS
+                  </div>
+                  {runHistory.slice(0, 5).map((run) => {
+                    const canOpen = Boolean(run.projectId);
+                    const meta = getTarget(run.target);
+                    return (
+                      <button
+                        key={run.id}
+                        type="button"
+                        disabled={!canOpen}
+                        onClick={() => canOpen && openInWorkspace(run.projectId)}
+                        title={canOpen ? "Open this project in the workspace" : "Single-image runs are not stored as projects"}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "6px 8px",
+                          borderRadius: "6px",
+                          border: "1px solid var(--border-strong)",
+                          background: "var(--surface)",
+                          color: "var(--text-2)",
+                          fontSize: "10.5px",
+                          cursor: canOpen ? "pointer" : "default",
+                          opacity: canOpen ? 1 : 0.75,
+                          textAlign: "left",
+                        }}
+                      >
+                        <span style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                          <span style={{ fontWeight: 700, color: run.status === "failed" ? "var(--danger)" : run.status === "partial" || run.status === "cancelled" ? "var(--warning)" : "var(--success)" }}>
+                            {run.status === "completed" ? "✓" : run.status === "partial" ? "◐" : run.status === "cancelled" ? "■" : "✗"}
+                          </span>
+                          <span style={{ fontWeight: 600 }}>{run.kind === "batch" ? "Batch" : "Single"}</span>
+                          <span style={{ opacity: 0.8 }}>{meta.label}</span>
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {run.kind === "batch" ? `${run.screens ?? "?"} screens` : run.filename}
+                          </span>
+                        </span>
+                        <span style={{ flexShrink: 0, color: "var(--text-3)" }}>
+                          {(() => { try { return new Date(run.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch { return ""; } })()}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
             </div>
           </section>

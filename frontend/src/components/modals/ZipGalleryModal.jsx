@@ -1,5 +1,6 @@
 import React, { useContext } from "react";
 import { AppCtx } from "../../context/AppCtx";
+import { getTarget } from "../../targets";
 
 export function ZipGalleryModal() {
   const {
@@ -12,7 +13,14 @@ export function ZipGalleryModal() {
     setZipSearchQuery,
     handleSelectImageFromZip,
     filteredZipImages,
+    zipSourceFile,
+    target,
+    handleRunBatch,
+    batchState,
   } = useContext(AppCtx);
+
+  const targetMeta = getTarget(target);
+  const batchRunning = batchState?.status === "running" || batchState?.status === "starting";
 
   return (
     <>
@@ -210,26 +218,52 @@ export function ZipGalleryModal() {
             </div>
 
             {/* Modal Footer */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border-strong)", paddingTop: "12px" }}>
-              <span style={{ fontSize: "12px", color: "var(--text-3)" }}>
-                 Click any screen above to load it into the engine preview.
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap", borderTop: "1px solid var(--border-strong)", paddingTop: "12px" }}>
+              <span style={{ fontSize: "12px", color: "var(--text-3)", flex: 1, minWidth: 200 }}>
+                 Click a screen to run it alone, or run the full batch as <strong>{targetMeta.label}</strong> (up to 20 screens; extra screens are skipped).
               </span>
-              <button
-                type="button"
-                onClick={() => setIsZipModalOpen(false)}
-                style={{
-                  background: "var(--border-strong)",
-                  border: "none",
-                  color: "var(--text)",
-                  padding: "7px 16px",
-                  borderRadius: "5px",
-                  cursor: "pointer",
-                  fontSize: "12px",
-                  fontWeight: "600"
-                }}
-              >
-                Close
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                {zipSourceFile && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRunBatch();
+                    }}
+                    disabled={batchRunning}
+                    className={batchRunning ? "btn-loading" : ""}
+                    style={{
+                      background: "var(--accent)",
+                      border: "none",
+                      color: "#fff",
+                      padding: "8px 16px",
+                      borderRadius: "5px",
+                      cursor: batchRunning ? "not-allowed" : "pointer",
+                      fontSize: "12px",
+                      fontWeight: "700",
+                      opacity: batchRunning ? 0.7 : 1
+                    }}
+                  >
+                    {batchRunning ? "Batch running..." : `▶ Run all ${zipImages.length} screens as ${targetMeta.label}`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsZipModalOpen(false)}
+                  style={{
+                    background: "var(--border-strong)",
+                    border: "none",
+                    color: "var(--text)",
+                    padding: "8px 16px",
+                    borderRadius: "5px",
+                    cursor: "pointer",
+                    fontSize: "12px",
+                    fontWeight: "600"
+                  }}
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

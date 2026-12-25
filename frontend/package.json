@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@babel/standalone": "^7.29.21",
+    "@monaco-editor/react": "^4.7.0",
     "axios": "^1.18.0",
     "jszip": "^3.10.2",
     "react": "^18.3.1",

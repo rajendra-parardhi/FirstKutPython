@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import axios from "axios";
-import JSZip from "jszip";
 
 // Figma Workspace Specific Imports
 import { collectPages, createPageLevelJson, generateCodeForPage } from "./utils/figmaToCode";
@@ -8,6 +7,7 @@ import { collectPages, createPageLevelJson, generateCodeForPage } from "./utils/
 // API configuration (VITE_API_URL / VITE_API_KEY come from .env at build time)
 import { API, apiHeaders, pollJob, saveApiUrl } from "./config";
 import { AppCtx } from "./context/AppCtx";
+import { useImagePipeline } from "./state/useImagePipeline";
 import { Header } from "./components/Header";
 import { ControlPanel } from "./components/ControlPanel";
 import { OutputPanel } from "./components/OutputPanel";
@@ -16,7 +16,6 @@ import { MatchModal } from "./components/modals/MatchModal";
 import { KnowledgeBaseModal } from "./components/modals/KnowledgeBaseModal";
 import { EngineModal } from "./components/modals/EngineModal";
 import { FigmaWorkspace } from "./components/workspaces/FigmaWorkspace";
-import { JiraWorkspace } from "./components/workspaces/JiraWorkspace";
 import { StoryForgeApp } from "./storyforge/StoryForgeApp";
 
 const EXAMPLE_FILE_KEY = "8VV8hCa7NJjw68b6dykdXN";
@@ -68,35 +67,36 @@ function App() {
     }
   };
 
-  // ==========================================
-  // WORKSPACE A: SCREENSHOT / IMAGE TO CODE STATES
-  // ==========================================
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [imagePreview, setImagePreview] = useState(null);
-  const [isUiLoading, setIsUiLoading] = useState(false);
+  // T5: image-pipeline state lives in its own hook (state/useImagePipeline.js)
+  const pipeline = useImagePipeline();
+  const {
+    selectedFile,
+    isZipModalOpen,
+    isMatchModalOpen,
+    isEngineModalOpen,
+    toast,
+    showToast,
+    setIsMatchModalOpen,
+    setUiStatus,
+    handleProcessUiPipeline,
+  } = pipeline;
 
-  // ZIP Ingestion & Selection Modal States
-  const [zipFileName, setZipFileName] = useState("");
-  const [zipImages, setZipImages] = useState([]); // [{ name, path, file, previewUrl, dimensions, sizeFormatted }]
-  const [isZipModalOpen, setIsZipModalOpen] = useState(false);
-  const [isUnzipping, setIsUnzipping] = useState(false);
-  const [zipSearchQuery, setZipSearchQuery] = useState("");
- 
-  // Output Main Tabs & Sub-Tabs
-  const [activeUiTab, setActiveUiTab] = useState("analysis"); // "analysis" | "generated_code"
-  const [activeAnalysisSubTab, setActiveAnalysisSubTab] = useState("sam"); // "sam" | "ocr" | "colors" | "json" | "similarity"
-  const [activeCodeSubTab, setActiveCodeSubTab] = useState("html"); // "html" | "flutter"
-  const [isSideBySidePreview, setIsSideBySidePreview] = useState(true); // Toggle Code + Live Preview split
- 
-  const [uiStatus, setUiStatus] = useState("System Ready. Please upload a UI layout image or a .zip archive to begin.");
-  const [uiPerformanceMetrics, setUiPerformanceMetrics] = useState(null);
- 
-  // Model Engine & Elaborate Telemetry State + Popup Modal Control
-  const [selectedModelEngine, setSelectedModelEngine] = useState("gemini-3.5-flash");
-  const [modelSelectionReason, setModelSelectionReason] = useState(
-    "Synthesis Engine: Multi-Modal AST layout parsing and responsive DOM generation with Gemini 3.5 Flash."
-  );
-  const [isEngineModalOpen, setIsEngineModalOpen] = useState(false);
+  // IR match modal decisions (KB modal state stays here in App)
+  const handleDecisionEnrichRepo = () => {
+    setIsMatchModalOpen(false);
+    setIsKnowledgeBaseOpen(true);
+  };
+
+  const handleDecisionContinueAi = () => {
+    setIsMatchModalOpen(false);
+    handleProcessUiPipeline(true);
+  };
+
+  const handleIngestionCompleteAutoRerun = () => {
+    setIsKnowledgeBaseOpen(false);
+    setUiStatus("Knowledge Repo enriched. Automatically rerunning retrieval on original request...");
+    handleProcessUiPipeline(false);
+  };
 
   // Knowledge Base Modal State (With Local SQLite / SQL support)
   const [isKnowledgeBaseOpen, setIsKnowledgeBaseOpen] = useState(false);
@@ -104,71 +104,6 @@ function App() {
   const [kbLoading, setKbLoading] = useState(false);
   const [kbMessage, setKbMessage] = useState(null);
   const [githubUrl, setGithubUrl] = useState("");
-
-  // IR Match Popup State (Non-blocking popup for PARTIAL_MATCH / NO_MATCH)
-  const [irEvaluationResult, setIrEvaluationResult] = useState(null);
-  const [isMatchModalOpen, setIsMatchModalOpen] = useState(false);
-
-  // Real-time rendering tracker for pipeline steps (SAM to Code Synthesis)
-  const [liveSteps, setLiveSteps] = useState([]);
-
-  // Screenshot Pipeline Outputs
-  const [samPreview, setSamPreview] = useState("");
-  const [ocrOutput, setOcrOutput] = useState(null);
-  const [colorsOutput, setColorsOutput] = useState([]);
-  const [similarityOutput, setSimilarityOutput] = useState("");
-  const [uiJsonOutput, setUiJsonOutput] = useState("");
-  const [uiFlutterOutput, setUiFlutterOutput] = useState("");
-  const [uiHtmlOutput, setUiHtmlOutput] = useState("");
- 
-  // Visual alignment validation metrics
-  const [htmlRenderPreview, setHtmlRenderPreview] = useState("");
-  const [clipSimilarity, setClipSimilarity] = useState(null);
-
-  // Helper Labels for active tabs
-  const analysisSubTabNames = {
-    sam: "1. UI Elements",
-    ocr: "2. Extracted Text",
-    colors: "3. Color Palette",
-    json: "4. UI Structure",
-    similarity: "5. Accuracy Check"
-  };
-
-  // Helper: Format bytes to human readable string
-  const formatFileSize = (bytes) => {
-    if (!bytes || bytes === 0) return "0 B";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-  };
-
-  // Helper: Load image dimensions asynchronously
-  const getImageDimensions = (url) => {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => resolve(`${img.naturalWidth} × ${img.naturalHeight}px`);
-      img.onerror = () => resolve("Unknown dim");
-      img.src = url;
-    });
-  };
-
-  // Helper: Reset pipeline outputs on new image selection
-  const resetPipelineOutputs = () => {
-    setSamPreview("");
-    setOcrOutput(null);
-    setColorsOutput([]);
-    setSimilarityOutput("");
-    setUiJsonOutput("");
-    setUiFlutterOutput("");
-    setUiHtmlOutput("");
-    setHtmlRenderPreview("");
-    setClipSimilarity(null);
-    setUiPerformanceMetrics(null);
-    setLiveSteps([]);
-    setIrEvaluationResult(null);
-    setIsMatchModalOpen(false);
-  };
 
   // ==========================================
   // WORKSPACE B: FIGMA TO CODE STATES
@@ -290,263 +225,6 @@ function App() {
       setKbLoading(false);
     }
   };
-
-  const detectedPagesDebugJson = useMemo(() => {
-    return JSON.stringify(figmaPages.map(createPageLevelJson), null, 2);
-  }, [figmaPages]);
-
-  // ==========================================
-  // WORKSPACE A: SCREENSHOT & ZIP PIPELINE LOGIC
-  // ==========================================
-  const handleUiFileChange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    const lowerName = file.name.toLowerCase();
-    const isZip = lowerName.endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed";
-
-    // ----------------------------------------------------
-    // CASE A: User selected a .ZIP archive
-    // ----------------------------------------------------
-    if (isZip) {
-      setZipFileName(file.name);
-      setIsUnzipping(true);
-      setZipImages([]);
-      setZipSearchQuery("");
-      setUiStatus(`Unpacking ZIP archive "${file.name}" in background...`);
-
-      try {
-        const zip = new JSZip();
-        const contents = await zip.loadAsync(file);
-        const extracted = [];
-        const supportedExtensions = [".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp"];
-
-        for (const [relativePath, zipEntry] of Object.entries(contents.files)) {
-          // 1. Skip directories
-          if (zipEntry.dir) continue;
-
-          // 2. Filter out OS hidden files and metadata (__MACOSX, .DS_Store, .* files)
-          const fileName = relativePath.split("/").pop() || "";
-          if (
-            relativePath.includes("__MACOSX") ||
-            fileName.startsWith(".") ||
-            fileName.toLowerCase() === "thumbs.db"
-          ) {
-            continue;
-          }
-
-          // 3. Match image extensions
-          const entryLower = fileName.toLowerCase();
-          const hasImageExt = supportedExtensions.some((ext) => entryLower.endsWith(ext));
-
-          if (hasImageExt) {
-            const blob = await zipEntry.async("blob");
-           
-            // Detect MIME type
-            let mimeType = "image/png";
-            if (entryLower.endsWith(".jpg") || entryLower.endsWith(".jpeg")) mimeType = "image/jpeg";
-            else if (entryLower.endsWith(".webp")) mimeType = "image/webp";
-            else if (entryLower.endsWith(".svg")) mimeType = "image/svg+xml";
-            else if (entryLower.endsWith(".bmp")) mimeType = "image/bmp";
-
-            const previewUrl = URL.createObjectURL(blob);
-            const dimensions = await getImageDimensions(previewUrl);
-            const imgFile = new File([blob], fileName, { type: mimeType });
-
-            extracted.push({
-              name: fileName,
-              path: relativePath,
-              file: imgFile,
-              previewUrl,
-              dimensions,
-              sizeBytes: blob.size,
-              sizeFormatted: formatFileSize(blob.size),
-            });
-          }
-        }
-
-        if (extracted.length === 0) {
-          setUiStatus("Warning: No valid image files (.png, .jpg, .webp, .svg) found in the selected ZIP archive.");
-          alert("No valid images (.png, .jpg, .webp, .svg) were detected inside this zip archive.");
-        } else {
-          setZipImages(extracted);
-          setIsZipModalOpen(true);
-          setUiStatus(`Loaded ${extracted.length} screens from "${file.name}". Please pick an image.`);
-        }
-      } catch (err) {
-        console.error("Failed to unpack zip:", err);
-        setUiStatus("Error: Unable to unpack ZIP folder. Please ensure file is valid.");
-        alert("Failed to unpack ZIP archive. Please verify the archive is not corrupted.");
-      } finally {
-        setIsUnzipping(false);
-        e.target.value = ""; // Reset input so same file can be picked again if desired
-      }
-      return;
-    }
-
-    // ----------------------------------------------------
-    // CASE B: User selected a single image (.png, .jpg, etc.)
-    // ----------------------------------------------------
-    if (file.type.startsWith("image/")) {
-      setSelectedFile(file);
-      setImagePreview(URL.createObjectURL(file));
-      resetPipelineOutputs();
-      setUiStatus(`Loaded "${file.name}". Click 'Run Code Engine Pipeline' to evaluate.`);
-      e.target.value = "";
-    }
-  };
-
-  // Called when user clicks an image card in the Zip Selection Modal
-  const handleSelectImageFromZip = (imageItem) => {
-    setSelectedFile(imageItem.file);
-    setImagePreview(imageItem.previewUrl);
-    resetPipelineOutputs();
-    setIsZipModalOpen(false);
-    setUiStatus(`Selected "${imageItem.name}" from zip (${imageItem.dimensions}, ${imageItem.sizeFormatted}). Ready to run.`);
-  };
-
-  const handleProcessUiPipeline = async (forceAi = false) => {
-    if (!selectedFile) return;
-    setIsUiLoading(true);
-    setUiPerformanceMetrics(null);
-    setUiStatus(forceAi ? "Synthesizing code layout with AI Orchestration..." : "Evaluating IR Retrieval against Knowledge Repo...");
-
-    const initialSteps = [
-      { id: 1, name: "Element Detection", status: "processing", duration: null },
-      { id: 2, name: "Text Extraction", status: "waiting", duration: null },
-      { id: 3, name: "Color Palette Extraction", status: "waiting", duration: null },
-      { id: 4, name: "Accuracy & Knowledge Verification", status: "waiting", duration: null },
-      { id: 5, name: "Intelligent Synthesis Orchestration", status: "waiting", duration: null },
-      { id: 6, name: "Visual Alignment Check", status: "waiting", duration: null },
-      { id: 7, name: "Codebase Promotion Governance", status: "waiting", duration: null },
-    ];
-    setLiveSteps(initialSteps);
-
-    const applyLiveProgress = (backendSteps, stageLabel) => {
-      const steps = backendSteps || [];
-      setLiveSteps(initialSteps.map((step, idx) => {
-        const done = steps.find((s) => s.stage === idx + 1);
-        if (done) return { ...step, status: "completed", duration: `${done.duration}s` };
-        if (steps.length === idx) return { ...step, status: "processing" };
-        return step;
-      }));
-      if (stageLabel) setUiStatus(stageLabel);
-    };
-
-    const formData = new FormData();
-    formData.append("file", selectedFile);
-    if (forceAi) formData.append("force_ai", "true");
-
-    try {
-      const res = await axios.post(`${API}/api/process_ui`, formData, {
-        headers: apiHeaders({ "Content-Type": "multipart/form-data" }),
-        timeout: 300000,
-      });
-
-      const job = await pollJob(res.data.job_id, (snapshot) => {
-        applyLiveProgress(snapshot.steps, snapshot.stage);
-      });
-
-      const result = job.result || {};
-     
-      // Populate Tab Outputs
-      if (result.sam_preview) setSamPreview(`data:image/png;base64,${result.sam_preview}`);
-      if (result.json || result.ui_json) setUiJsonOutput(result.json || result.ui_json);
-
-      const extractedOcr = result.ocr_text || result.ocrText || null;
-      setOcrOutput(extractedOcr);
-      setColorsOutput(result.colors || []);
-      setUiFlutterOutput(result.flutter || result.flutter_code || result.flutterOutput || "");
-      setUiHtmlOutput(result.html || result.html_code || result.html_css || result.htmlCssOutput || "");
-      setSimilarityOutput(result.similarity || result.similarity_logs || result.similarityLogs || "Analysis complete.");
-
-      if (result.html_render_preview) {
-        setHtmlRenderPreview(`data:image/png;base64,${result.html_render_preview}`);
-      }
-      setClipSimilarity(result.clip_similarity !== undefined ? result.clip_similarity : null);
-
-      if (result.model_engine) {
-        setSelectedModelEngine(result.model_engine);
-        setModelSelectionReason(result.model_reason || "Automated multi-modal routing determined by synthesis orchestrator.");
-      }
-
-      const matchStatus = result.ir_match_status || "NO_MATCH";
-      setIrEvaluationResult({
-        status: matchStatus,
-        relevance: result.relevance_score || 0,
-        coverage: result.coverage_score || 0,
-        unresolved: result.unresolved_requirements || [],
-      });
-
-      if (!forceAi && (matchStatus === "PARTIAL_MATCH" || matchStatus === "NO_MATCH")) {
-        setIsMatchModalOpen(true);
-        setUiStatus(`Accuracy Engine Flagged: ${matchStatus}. Review outputs or enrich repository.`);
-      } else {
-        setUiStatus(result.status || "Pipeline Execution Completed");
-      }
-
-      if (result.performance_metrics) {
-        const backendSteps = result.performance_metrics.steps || [];
-        const mappedSteps = initialSteps.map((step, idx) => {
-          const correspondingStage = backendSteps.find(s => s.stage === idx + 1);
-          return {
-            ...step,
-            status: "completed",
-            duration: correspondingStage ? `${correspondingStage.duration}s` : "0.5s"
-          };
-        });
-        setLiveSteps(mappedSteps);
-        setUiPerformanceMetrics(result.performance_metrics);
-      }
-
-    } catch (err) {
-      console.error(err);
-      setUiStatus(`Error: ${err.response?.data?.detail || err.message || "Pipeline execution failed."}`);
-
-      setLiveSteps((prevSteps) =>
-        prevSteps.map((step) =>
-          step.status === "processing" || step.status === "waiting"
-            ? { ...step, status: "failed", duration: "Failed" }
-            : step
-        )
-      );
-    } finally {
-      setIsUiLoading(false);
-    }
-  };
-
-  const handleDecisionEnrichRepo = () => {
-    setIsMatchModalOpen(false);
-    setIsKnowledgeBaseOpen(true);
-  };
-
-  const handleDecisionContinueAi = () => {
-    setIsMatchModalOpen(false);
-    handleProcessUiPipeline(true);
-  };
-
-  const handleIngestionCompleteAutoRerun = () => {
-    setIsKnowledgeBaseOpen(false);
-    setUiStatus("Knowledge Repo enriched. Automatically rerunning retrieval on original request...");
-    handleProcessUiPipeline(false);
-  };
-
-  const openInDartPad = () => {
-    if (!uiFlutterOutput) return;
-    const dartpadWindow = window.open("https://dartpad.dev/embed-flutter.html", "_blank");
-    if (dartpadWindow) {
-      setTimeout(() => {
-        dartpadWindow.postMessage({ source: uiFlutterOutput, type: "sourceCode" }, "*");
-      }, 2500);
-    }
-  };
-
-  // Filtered zip images list based on search query
-  const filteredZipImages = useMemo(() => {
-    if (!zipSearchQuery.trim()) return zipImages;
-    const q = zipSearchQuery.toLowerCase();
-    return zipImages.filter((img) => img.name.toLowerCase().includes(q));
-  }, [zipImages, zipSearchQuery]);
 
   // ==========================================
   // WORKSPACE B: FIGMA PIPELINE LOGIC
@@ -724,20 +402,22 @@ function App() {
     }
   };
 
-  const copyToClipboard = (text) => {
+  const copyToClipboard = async (text) => {
     if (!text) return;
-    navigator.clipboard.writeText(text);
-    alert("Copied successfully.");
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Copied to clipboard");
+    } catch {
+      showToast("Clipboard not available");
+    }
   };
 
   const getActiveConnectorLabel = () => {
     switch (workspace) {
       case "image":
-      case "screenshot":
         return " Image";
       case "figma":
         return " Figma";
-      case "jira":
       case "storyforge":
         return " Jira";
       default:
@@ -766,40 +446,9 @@ function App() {
     apiChecking,
     setApiChecking,
     handleSaveApiUrl,
-    selectedFile,
-    setSelectedFile,
-    imagePreview,
-    setImagePreview,
-    isUiLoading,
-    setIsUiLoading,
-    zipFileName,
-    setZipFileName,
-    zipImages,
-    setZipImages,
-    isZipModalOpen,
-    setIsZipModalOpen,
-    isUnzipping,
-    setIsUnzipping,
-    zipSearchQuery,
-    setZipSearchQuery,
-    activeUiTab,
-    setActiveUiTab,
-    activeAnalysisSubTab,
-    setActiveAnalysisSubTab,
-    activeCodeSubTab,
-    setActiveCodeSubTab,
-    isSideBySidePreview,
-    setIsSideBySidePreview,
-    uiStatus,
-    setUiStatus,
-    uiPerformanceMetrics,
-    setUiPerformanceMetrics,
-    selectedModelEngine,
-    setSelectedModelEngine,
-    modelSelectionReason,
-    setModelSelectionReason,
-    isEngineModalOpen,
-    setIsEngineModalOpen,
+    // T5: image-pipeline state, outputs and handlers (state/useImagePipeline.js)
+    ...pipeline,
+    // Knowledge Base modal
     isKnowledgeBaseOpen,
     setIsKnowledgeBaseOpen,
     kbTab,
@@ -810,34 +459,9 @@ function App() {
     setKbMessage,
     githubUrl,
     setGithubUrl,
-    irEvaluationResult,
-    setIrEvaluationResult,
-    isMatchModalOpen,
-    setIsMatchModalOpen,
-    liveSteps,
-    setLiveSteps,
-    samPreview,
-    setSamPreview,
-    ocrOutput,
-    setOcrOutput,
-    colorsOutput,
-    setColorsOutput,
-    similarityOutput,
-    setSimilarityOutput,
-    uiJsonOutput,
-    setUiJsonOutput,
-    uiFlutterOutput,
-    setUiFlutterOutput,
-    uiHtmlOutput,
-    setUiHtmlOutput,
-    htmlRenderPreview,
-    setHtmlRenderPreview,
-    clipSimilarity,
-    setClipSimilarity,
-    analysisSubTabNames,
-    formatFileSize,
-    getImageDimensions,
-    resetPipelineOutputs,
+    handleKbFileUpload,
+    handleGithubIngest,
+    // Figma workspace
     figmaToken,
     setFigmaToken,
     fileKey,
@@ -874,23 +498,16 @@ function App() {
     setFigmaAiError,
     figmaPages,
     activeFigmaPage,
-    handleKbFileUpload,
-    handleGithubIngest,
-    detectedPagesDebugJson,
-    handleUiFileChange,
-    handleSelectImageFromZip,
-    handleProcessUiPipeline,
-    handleDecisionEnrichRepo,
-    handleDecisionContinueAi,
-    handleIngestionCompleteAutoRerun,
-    openInDartPad,
-    filteredZipImages,
     setFigmaCodeCache,
     normalizeFigmaFileKey,
     handleExtractSubmit,
     handlePastedJsonChange,
     extractImageAssetsForFigmaJson,
     generateCodeWithGemini,
+    // cross-workspace helpers
+    handleDecisionEnrichRepo,
+    handleDecisionContinueAi,
+    handleIngestionCompleteAutoRerun,
     copyToClipboard,
     getActiveConnectorLabel,
   };
@@ -904,7 +521,7 @@ function App() {
         {/* =======================================================
             WORKSPACE 1: IMAGE (SCREENSHOT) TO CODE PIPELINE
             ======================================================= */}
-        {(workspace === "image" || workspace === "screenshot") && (
+        {workspace === "image" && (
           <main className="workspace-grid">
          
             {/* LEFT CONTROL PANEL */}
@@ -930,14 +547,7 @@ function App() {
         )}
 
         {/* =======================================================
-            WORKSPACE 3: JIRA CONNECTOR WORKSPACE
-            ======================================================= */}
-        {workspace === "jira" && (
-          <JiraWorkspace />
-        )}
-
-        {/* =======================================================
-            WORKSPACE 4: STORYFORGE (converted from public/typ.html)
+            WORKSPACE 3: STORYFORGE (converted from public/typ.html)
             ======================================================= */}
         {workspace === "storyforge" && (
           <StoryForgeApp />
@@ -962,6 +572,30 @@ function App() {
             ======================================================= */}
         {isEngineModalOpen && (
           <EngineModal />
+        )}
+
+        {/* Non-blocking toast (replaces blocking alert() calls) */}
+        {toast && (
+          <div
+            role="status"
+            style={{
+              position: "fixed",
+              right: 20,
+              bottom: 20,
+              zIndex: 20000,
+              padding: "10px 16px",
+              borderRadius: 8,
+              background: "var(--surface)",
+              border: `1px solid ${toast.kind === "error" ? "var(--danger)" : "var(--accent-border)"}`,
+              color: "var(--text)",
+              fontSize: 12.5,
+              fontWeight: 600,
+              boxShadow: "var(--shadow-3)",
+              maxWidth: 360,
+            }}
+          >
+            {toast.text}
+          </div>
         )}
       </div>
     </AppCtx.Provider>

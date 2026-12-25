@@ -1,7 +1,40 @@
-import React, { useContext } from "react";
+import React, { useContext, useState } from "react";
 import { AppCtx } from "../../context/AppCtx";
+import { searchKb } from "../../config";
 
 export function KnowledgeBaseModal() {
+  // T6: KB search state (documents_kb + code_repo_kb)
+  const [kbSearchQuery, setKbSearchQuery] = useState("");
+  const [kbSearchCollection, setKbSearchCollection] = useState("documents_kb");
+  const [kbSearchTopK, setKbSearchTopK] = useState(5);
+  const [kbSearchLoading, setKbSearchLoading] = useState(false);
+  const [kbSearchError, setKbSearchError] = useState(null);
+  const [kbSearchResults, setKbSearchResults] = useState(null);
+
+  const handleKbSearch = async (event) => {
+    event.preventDefault();
+    const query = kbSearchQuery.trim();
+    if (!query) {
+      setKbSearchError("Enter a search query.");
+      return;
+    }
+    setKbSearchLoading(true);
+    setKbSearchError(null);
+    try {
+      const data = await searchKb({
+        query,
+        collection: kbSearchCollection,
+        topK: kbSearchTopK,
+      });
+      setKbSearchResults(data);
+    } catch (err) {
+      setKbSearchError(err.response?.data?.detail || err.message || "Search failed");
+      setKbSearchResults(null);
+    } finally {
+      setKbSearchLoading(false);
+    }
+  };
+
   const {
     selectedFile,
     imagePreview,
@@ -77,12 +110,13 @@ export function KnowledgeBaseModal() {
               </button>
             </div>
 
-            <div role="tablist" aria-label="Knowledge source" className="tabs-4">
+            <div role="tablist" aria-label="Knowledge source" className="tabs-5">
               {[
                 ["zip", "UI Images"],
                 ["doc", "Documents"],
                 ["github", "GitHub Repo"],
-                ["sql", "Local SQL DB"]
+                ["sql", "Local SQL DB"],
+                ["search", "Search"]
               ].map(([tab, label]) => (
                 <button
                   key={tab}
@@ -156,6 +190,45 @@ export function KnowledgeBaseModal() {
               </form>
             )}
 
+            {kbTab === "search" && (
+              <form onSubmit={handleKbSearch} style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "flex-end" }}>
+                <label htmlFor="kb-search-query" style={{ width: "100%", color: "var(--text-2)", fontSize: "12px" }}>
+                  Semantic search across the indexed knowledge base
+                </label>
+                <input
+                  id="kb-search-query"
+                  type="search"
+                  value={kbSearchQuery}
+                  onChange={(event) => setKbSearchQuery(event.target.value)}
+                  placeholder="e.g. login screen with email and password"
+                  disabled={kbSearchLoading}
+                  style={{ flex: "1 1 200px", minWidth: 0, padding: "8px", border: "1px solid var(--text-2)", borderRadius: "4px", background: "var(--bg)", color: "var(--text)" }}
+                />
+                <select
+                  aria-label="Knowledge collection"
+                  value={kbSearchCollection}
+                  onChange={(event) => setKbSearchCollection(event.target.value)}
+                  disabled={kbSearchLoading}
+                  style={{ padding: "8px", border: "1px solid var(--text-2)", borderRadius: "4px", background: "var(--bg)", color: "var(--text)" }}
+                >
+                  <option value="documents_kb">Documents KB</option>
+                  <option value="code_repo_kb">Code Repo KB</option>
+                </select>
+                <select
+                  aria-label="Result count"
+                  value={kbSearchTopK}
+                  onChange={(event) => setKbSearchTopK(Number(event.target.value))}
+                  disabled={kbSearchLoading}
+                  style={{ padding: "8px", border: "1px solid var(--text-2)", borderRadius: "4px", background: "var(--bg)", color: "var(--text)" }}
+                >
+                  {[3, 5, 10, 20].map((n) => <option key={n} value={n}>Top {n}</option>)}
+                </select>
+                <button type="submit" disabled={kbSearchLoading} style={{ padding: "8px 14px", border: 0, borderRadius: "4px", background: "var(--accent-hover)", color: "white", cursor: kbSearchLoading ? "wait" : "pointer", fontWeight: 600 }}>
+                  {kbSearchLoading ? "Searching..." : "Search"}
+                </button>
+              </form>
+            )}
+
             {kbMessage && (
               <p role="status" aria-live="polite" style={{ margin: 0, color: kbMessage.type === "error" ? "var(--danger)" : kbMessage.type === "success" ? "var(--success)" : "var(--accent)", fontSize: "12px" }}>
                 {kbMessage.text}
@@ -164,6 +237,50 @@ export function KnowledgeBaseModal() {
 
             {/* Content Body */}
             <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "16px" }}>
+              {kbTab === "search" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                  {kbSearchError && (
+                    <p role="alert" style={{ margin: 0, color: "var(--danger)", fontSize: "12px" }}>{kbSearchError}</p>
+                  )}
+                  {!kbSearchResults && !kbSearchError && (
+                    <p style={{ margin: 0, fontSize: "12px", color: "var(--text-3)", lineHeight: 1.5 }}>
+                      Search the indexed documents and repositories semantically. Results include source metadata and similarity scores.
+                    </p>
+                  )}
+                  {kbSearchResults && kbSearchResults.results?.length === 0 && (
+                    <p style={{ margin: 0, fontSize: "12px", color: "var(--text-3)" }}>
+                      No matches in {kbSearchResults.collection} ({kbSearchResults.total_indexed ?? 0} indexed chunks).
+                    </p>
+                  )}
+                  {kbSearchResults && kbSearchResults.results?.length > 0 && (
+                    <>
+                      <div style={{ fontSize: "11px", color: "var(--text-3)" }}>
+                        {kbSearchResults.count} result(s) from {kbSearchResults.collection} • {kbSearchResults.total_indexed} indexed
+                      </div>
+                      {kbSearchResults.results.map((hit) => {
+                        const meta = hit.metadata || {};
+                        const source = meta.source || meta.file || meta.repo || meta.table || meta.type || hit.id;
+                        const snippet = (hit.document || "").replace(/\s+/g, " ").slice(0, 320);
+                        const pct = hit.similarity !== null && hit.similarity !== undefined ? `${Math.round(hit.similarity * 100)}% match` : "";
+                        return (
+                          <div key={hit.id} style={{ background: "var(--surface-2)", border: "1px solid var(--border-strong)", borderRadius: "6px", padding: "10px 12px" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", alignItems: "baseline", marginBottom: "6px" }}>
+                              <strong style={{ fontSize: "12px", color: "var(--accent)", wordBreak: "break-all" }}>{source}</strong>
+                              <span style={{ fontSize: "10.5px", color: "var(--text-3)", flexShrink: 0 }}>
+                                {pct}{meta.category ? ` • ${meta.category}` : ""}
+                              </span>
+                            </div>
+                            <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", fontFamily: "monospace", fontSize: "11px", color: "var(--text-2)", maxHeight: "130px", overflowY: "auto" }}>
+                              {snippet}{hit.document && hit.document.length > 320 ? "…" : ""}
+                            </pre>
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+              ) : (
+              <>
               <div className="split-2">
                 <div style={{ backgroundColor: "var(--surface-2)", padding: "10px", borderRadius: "6px", border: "1px solid var(--border-strong)" }}>
                   <span style={{ fontSize: "10.5px", color: "var(--text-3)", textTransform: "uppercase" }}>Ingestion Status</span>
@@ -223,6 +340,8 @@ export function KnowledgeBaseModal() {
                   <code>{uiJsonOutput || "// No UI JSON blueprint loaded. Upload and run the pipeline to ingest knowledge."}</code>
                 </pre>
               </div>
+              </>
+              )}
 
             </div>
 

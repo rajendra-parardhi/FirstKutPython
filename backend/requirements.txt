@@ -21,13 +21,12 @@ xlrd
 
 # --- Vector stores ---
 chromadb
-faiss-cpu
 
 # --- Vision / OCR / segmentation ---
 opencv-python-headless
 numpy
 pillow
-easyocr
+rapidocr
 segment-anything
 # Provides `import clip` (OpenAI CLIP)
 clip @ git+https://github.com/openai/CLIP.git
@@ -39,7 +38,9 @@ sentence-transformers
 # available"), failing the Docker build's sanity-import check. 5.18.0 is the
 # last version known to build green. Bump only after re-verifying the build.
 transformers==5.18.0
-google-generativeai
+# Current Google Gen AI SDK; app.py still falls back to the legacy
+# google-generativeai package on older environments.
+google-genai
 
 # --- HTML rendering (Playwright preferred, html2image as fallback) ---
 playwright

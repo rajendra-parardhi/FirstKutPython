@@ -1,6 +1,8 @@
 import React, { useContext } from "react";
 import { AnalysisView } from "./output/AnalysisView";
 import { CodeView } from "./output/CodeView";
+import { BatchWorkspace } from "./workspace/BatchWorkspace";
+import { getTarget } from "../targets";
 import { AppCtx } from "../context/AppCtx";
 
 export function OutputPanel() {
@@ -26,7 +28,13 @@ export function OutputPanel() {
     analysisSubTabNames,
     openInDartPad,
     copyToClipboard,
+    target,
+    batchState,
   } = useContext(AppCtx);
+
+  const targetMeta = getTarget(target);
+  const batchRunning = batchState?.status === "running" || batchState?.status === "starting";
+  const batchHasProject = Boolean(batchState?.result || batchState?.jobId);
 
   return (
     <>
@@ -164,7 +172,7 @@ export function OutputPanel() {
                     }}
                   >
                     <span></span>
-                    <span>Code & Preview: <strong style={{ color: "var(--text)" }}>{activeCodeSubTab === "html" ? "HTML / CSS" : "Flutter"}</strong></span>
+                    <span>Code & Preview: <strong style={{ color: "var(--text)" }}>{activeCodeSubTab === "html" ? "HTML (companion)" : targetMeta.label}</strong></span>
                     <span style={{ fontSize: "10px", marginLeft: "4px" }}>{isCodeDropdownOpen ? "▲" : "▼"}</span>
                   </button>
 
@@ -210,7 +218,7 @@ export function OutputPanel() {
                           cursor: "pointer"
                         }}
                       >
-                        <span> HTML / CSS Code</span>
+                        <span> HTML / CSS (internal companion)</span>
                         {activeUiTab === "generated_code" && activeCodeSubTab === "html" && (
                           <span style={{ color: "var(--accent)", fontSize: "12px" }}>✓</span>
                         )}
@@ -240,7 +248,7 @@ export function OutputPanel() {
                           cursor: "pointer"
                         }}
                       >
-                        <span> Flutter Code</span>
+                        <span> {targetMeta.label} Code</span>
                         {activeUiTab === "generated_code" && activeCodeSubTab === "flutter" && (
                           <span style={{ color: "var(--accent)", fontSize: "12px" }}>✓</span>
                         )}
@@ -287,6 +295,52 @@ export function OutputPanel() {
                   )}
                 </div>
 
+                {/* 3. PROJECT WORKSPACE (T4: batch gallery, files, Monaco editor) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveUiTab("workspace");
+                    setIsAnalysisDropdownOpen(false);
+                    setIsCodeDropdownOpen(false);
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "8px 14px",
+                    borderRadius: "6px",
+                    cursor: "pointer",
+                    fontSize: "12.5px",
+                    fontWeight: activeUiTab === "workspace" ? "700" : "500",
+                    background: activeUiTab === "workspace" ? "var(--surface-2)" : "var(--surface)",
+                    color: activeUiTab === "workspace" ? "var(--accent)" : "var(--text-3)",
+                    border: activeUiTab === "workspace" ? "1px solid var(--accent)" : "1px solid var(--border-strong)",
+                    boxShadow: activeUiTab === "workspace" ? "var(--shadow-1)" : "none",
+                    transition: "all 0.2s ease"
+                  }}
+                >
+                  <span>▦</span>
+                  <span>Project Workspace</span>
+                  {batchRunning && (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "var(--warning)" }}>
+                      <span className="spin-ring" style={{ width: 10, height: 10, borderWidth: 2 }} />
+                      running
+                    </span>
+                  )}
+                  {!batchRunning && batchHasProject && (
+                    <span style={{
+                      fontSize: 10,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      background: "var(--accent-soft)",
+                      color: "var(--accent-strong)",
+                      border: "1px solid var(--accent-border)",
+                    }}>
+                      ready
+                    </span>
+                  )}
+                </button>
+
               </div>
 
               {/* Contextual Action Buttons in Header */}
@@ -302,7 +356,7 @@ export function OutputPanel() {
                   </button>
                 )}
 
-                {activeUiTab === "generated_code" && activeCodeSubTab === "flutter" && uiFlutterOutput && (
+                {activeUiTab === "generated_code" && activeCodeSubTab === "flutter" && uiFlutterOutput && target === "flutter" && (
                   <button
                     className="copy-btn"
                     onClick={openInDartPad}
@@ -327,7 +381,7 @@ export function OutputPanel() {
                     onClick={() => copyToClipboard(uiFlutterOutput)}
                     style={{ margin: 0, position: "static" }}
                   >
-                    Copy Flutter Code
+                    Copy {targetMeta.label} Code
                   </button>
                 )}
               </div>
@@ -346,6 +400,13 @@ export function OutputPanel() {
                   ======================================================= */}
               {activeUiTab === "generated_code" && (
                 <CodeView />
+              )}
+
+              {/* =======================================================
+                  MAIN TAB 3 VIEWPORT: PROJECT WORKSPACE (T4)
+                  ======================================================= */}
+              {activeUiTab === "workspace" && (
+                <BatchWorkspace />
               )}
             </div>
           </section>

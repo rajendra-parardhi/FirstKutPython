@@ -19,6 +19,8 @@ IMAGES_DIR = DATA_DIR / "ui_images"
 JSONS_DIR = DATA_DIR / "ui_jsons"
 HTML_DIR = DATA_DIR / "ui_html"
 DART_DIR = DATA_DIR / "ui_images_flutter_code"
+# Generated target code (stage-7 promotion) lands here, per-target extension.
+CODE_DIR = DATA_DIR / "ui_code"
 ASSETS_DIR = DATA_DIR / "assets"
 
 if _DATA_DIR_ENV:
@@ -28,22 +30,20 @@ else:
     # Local: preserve the legacy backend/ui_vector_db location
     CHROMA_DIR = Path(os.environ.get("CHROMA_DIR", Path(__file__).resolve().parent / "ui_vector_db")).resolve()
 
-for _folder in (IMAGES_DIR, JSONS_DIR, HTML_DIR, DART_DIR, ASSETS_DIR, CHROMA_DIR):
+for _folder in (IMAGES_DIR, JSONS_DIR, HTML_DIR, DART_DIR, CODE_DIR, ASSETS_DIR, CHROMA_DIR):
     _folder.mkdir(parents=True, exist_ok=True)
 
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE") # Prevents MKL/OMP crashes on Windows
 os.environ.setdefault("OMP_NUM_THREADS", "1")         # Limits CPU thread usage for stability
 
-import cv2, json, torch, shutil, re, io, base64, time, traceback, asyncio, threading, uuid
+import cv2, json, torch, re, io, base64, time, traceback, asyncio, threading, uuid
 import zipfile, tempfile, subprocess, sqlite3
 from urllib.parse import urlparse
 import numpy as np
 import chromadb
 import pandas as pd
-from chromadb.utils import embedding_functions
 from PIL import Image
 from pypdf import PdfReader
-from fastapi import UploadFile, File
 
 # Diagnostic Wrapper for CLIP and Torchvision compatibility
 try:
@@ -64,14 +64,13 @@ except RuntimeError as re_err:
         print("="*80 + "\n")
     raise re_err
 
-import faiss
 from sentence_transformers import SentenceTransformer
 from segment_anything import sam_model_registry, SamAutomaticMaskGenerator
 
 # FastAPI Imports
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
@@ -90,9 +89,32 @@ ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").spl
 API_KEY = os.environ.get("API_KEY", "").strip()
 # Model tier used for screenshot -> code synthesis
 CODE_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+# Tier 4 (locked): attach the source screenshot to the compile call (JSON + image -> code + refined IR)
+COMPILE_IMAGE_CONTEXT = os.environ.get("COMPILE_IMAGE_CONTEXT", "1").strip().lower() not in ("0", "false", "no", "")
+# Compile targets (v1): Flutter, bare React Native, React.js.
+# HTML is an internal companion artifact for stage-6 verification/preview, never a user-facing target.
+COMPILE_TARGETS = ("flutter", "react_native", "react_js")
+# T1: single stage registry, exposed via /health so FE and BE labels cannot drift.
+PIPELINE_STAGES = [
+    "Knowledge Ingestion",
+    "Knowledge Foundry",
+    "Structuring & Indexing",
+    "IR Retrieval & Verification",
+    "Intelligent Orchestration",
+    "Visual Alignment Check",
+    "Promotion Governance",
+]
 
-# Model-heavy jobs run one at a time: models, FAISS and ChromaDB are shared globals
-PIPELINE_LOCK = threading.Lock()
+# T2 lock redesign: the old PIPELINE_LOCK was held across the whole pipeline,
+# including the Gemini network call, so every job (and every HTTP poll behind it)
+# serialized behind one slow LLM request. Locks are now split by what is actually
+# shared and non-thread-safe:
+#   MODEL_LOCK  -> GPU/model inference (SAM, RapidOCR, CLIP embedding) - short holds
+#   REPO_LOCK   -> ChromaDB writes + REPO_REVISION bump - short holds
+# Gemini calls and Chroma reads run unlocked, so perception-heavy jobs overlap on
+# the network-bound stages instead of queueing behind each other.
+MODEL_LOCK = threading.Lock()
+REPO_LOCK = threading.Lock()
 # In-memory job registry: job_id -> {status, stage, steps, progress, result, error}
 JOBS = {}
 JOBS_MAX_HISTORY = 50
@@ -111,12 +133,23 @@ code_collection = client.get_or_create_collection(name="code_repo_kb")
 
 SAM_CHECKPOINT = os.environ.get("SAM_CHECKPOINT", "sam_vit_b_01ec64.pth")
 
-# Try importing the Google Generative AI library
+# T5: prefer the current google-genai SDK, fall back to the deprecated
+# google-generativeai package on older environments / existing pod images.
 try:
-    import google.generativeai as genai
-    GEMINI_AVAILABLE = True
+    from google import genai as genai_new
+    GENAI_SDK = "google-genai"
 except ImportError:
-    GEMINI_AVAILABLE = False
+    genai_new = None
+    GENAI_SDK = None
+
+try:
+    import google.generativeai as genai_legacy
+    if GENAI_SDK is None:
+        GENAI_SDK = "google-generativeai"
+except ImportError:
+    genai_legacy = None
+
+GEMINI_AVAILABLE = GENAI_SDK is not None
 
 # Retrieve key from environment only (never hardcode secrets)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -129,9 +162,57 @@ if not GEMINI_API_KEY or GEMINI_API_KEY == "YOUR_API_KEY_HERE":
     print("!"*80 + "\n")
 
 # Configure Gemini
-if GEMINI_AVAILABLE and GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
-    print("--- Connected to Gemini API successfully ---")
+_genai_client = None
+if GEMINI_AVAILABLE and GEMINI_API_KEY and GEMINI_API_KEY != "YOUR_API_KEY_HERE":
+    if GENAI_SDK == "google-genai":
+        _genai_client = genai_new.Client(api_key=GEMINI_API_KEY)
+    else:
+        genai_legacy.configure(api_key=GEMINI_API_KEY)
+    print(f"--- Connected to Gemini API successfully ({GENAI_SDK}) ---")
+
+
+def _gemini_parts(text: str, image_png: bytes = None) -> list:
+    """Build SDK-appropriate content parts (text + optional inline PNG)."""
+    parts = [text]
+    if image_png:
+        if GENAI_SDK == "google-genai":
+            parts.append(genai_new.types.Part.from_bytes(data=image_png, mime_type="image/png"))
+        else:
+            parts.append({"inline_data": {
+                "mime_type": "image/png",
+                "data": base64.b64encode(image_png).decode("utf-8"),
+            }})
+    return parts
+
+
+def _gemini_generate_content(model_name: str, system_instruction: str, parts: list, timeout: int = 180) -> str:
+    """Single Gemini entry point across both supported SDKs."""
+    if not GEMINI_AVAILABLE or not GEMINI_API_KEY or GEMINI_API_KEY == "YOUR_API_KEY_HERE":
+        raise RuntimeError("Gemini API is not configured")
+    if GENAI_SDK == "google-genai":
+        try:
+            config = genai_new.types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                http_options=genai_new.types.HttpOptions(timeout=timeout * 1000),  # ms
+            )
+        except Exception:
+            config = {
+                "system_instruction": system_instruction,
+                "http_options": {"timeout": timeout * 1000},
+            }
+        response = _genai_client.models.generate_content(
+            model=model_name,
+            contents=parts,
+            config=config,
+        )
+        return getattr(response, "text", "") or ""
+    model = genai_legacy.GenerativeModel(model_name=model_name, system_instruction=system_instruction)
+    try:
+        response = model.generate_content(parts, request_options={"timeout": timeout})
+    except TypeError:
+        # Older google-generativeai builds don't accept request_options.
+        response = model.generate_content(parts)
+    return getattr(response, "text", "") or ""
 
 # Initialize Vision & OCR Models
 print(f"--- System Initializing Backend on {DEVICE} ---")
@@ -163,10 +244,6 @@ if "vit_h" in SAM_CHECKPOINT:
 sam = sam_model_registry[model_type](checkpoint=SAM_CHECKPOINT).to(DEVICE)
 mask_generator = SamAutomaticMaskGenerator(model=sam, points_per_side=12, pred_iou_thresh=0.88, min_mask_region_area=500)
 clip_model, clip_preprocess = clip.load("ViT-B/32", device=DEVICE)
-
-# Global variables for FAISS Indexing
-index = faiss.IndexFlatIP(896)
-memory_metadata = []
 
 # --- UTILITY & CLEANING FUNCTIONS ---
 
@@ -213,10 +290,13 @@ def create_composite_embedding(img_np, ocr_texts, masks):
     text_emb = full_text_emb[:324]
    
     # 3. Layout (Normalized BBox centers) - Output: 60 dim
+    # Normalize by ACTUAL image dimensions: mask bboxes live in original-image
+    # coordinates, so the old hardcoded /1024 skewed retrieval for >1024px screenshots.
+    img_h, img_w = img_np.shape[:2]
     layout_features = []
     for m in masks[:15]:
         x, y, w, h = m['bbox']
-        layout_features.extend([x/1024, y/1024, w/1024, h/1000])
+        layout_features.extend([x / img_w, y / img_h, w / img_w, h / img_h])
     while len(layout_features) < 60:
         layout_features.append(0)
     layout_emb = np.array(layout_features[:60])
@@ -230,55 +310,110 @@ def create_composite_embedding(img_np, ocr_texts, masks):
         return composite
     return composite / norm
 
-# --- MEMORY FUNCTIONS ---
-def build_faiss_index():
-    global memory_metadata, index
-    index = faiss.IndexFlatIP(896)
-    memory_metadata = []
-   
-    img_dir = str(IMAGES_DIR)
-    if os.path.exists(img_dir):
-        for file in os.listdir(img_dir):
-            if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-                path = os.path.join(img_dir, file)
-                add_to_index(path, file)
-    print(f"Dynamic RAG Memory Rebuilt: {len(memory_metadata)} screens registered in FAISS.")
+def _code_marker_free(code: str) -> bool:
+    code = str(code or "")
+    if len(code) < 100:
+        return False
+    return not any(marker in code for marker in (
+        'Code synthesis failed', 'Failed to extract', 'synthesis offline'))
 
-def add_to_index(img_path, filename):
-    img = clip_preprocess(Image.open(img_path)).unsqueeze(0).to(DEVICE)
-    with torch.no_grad():
-        emb = clip_model.encode_image(img).cpu().numpy()[0]
-    emb /= np.linalg.norm(emb)
-    full_emb = np.zeros(896, dtype="float32")
-    full_emb[384:] = emb
-    index.add(np.array([full_emb]).astype("float32"))
-    if filename not in memory_metadata:
-        memory_metadata.append(filename)
 
-def save_to_memory(img_np, ui_json_str, flutter, html, ocr_texts, masks):
+def _code_usable(flutter: str, html: str, target: str) -> bool:
+    """T1 write-side guard: failed/placeholder compilations must never enter the repo."""
+    if _code_marker_free(html):
+        return True
+    return target == "flutter" and _code_marker_free(flutter)
+
+
+def _wire_ir(ui_json_str: str) -> str:
+    """Compact JSON for LLM prompts (the pretty display format stays UI-only)."""
+    try:
+        return json.dumps(json.loads(ui_json_str), separators=(",", ":"), ensure_ascii=False)
+    except Exception:
+        return str(ui_json_str)
+
+
+def _validate_ir(ui_json_str: str) -> dict:
+    """T0 gate: reject malformed DesignIR BEFORE spending a Gemini call."""
+    ir = json.loads(ui_json_str) if isinstance(ui_json_str, str) else ui_json_str
+    if not isinstance(ir, dict) or not isinstance(ir.get("root_components"), list) or not ir["root_components"]:
+        raise ValueError("DesignIR validation failed: missing or empty root_components")
+    return ir
+
+
+def _count_ir_elements(ir: dict) -> int:
+    """T0 sanity metric: total elements in the DesignIR tree (roots + descendants)."""
+    def count(node) -> int:
+        if not isinstance(node, dict):
+            return 0
+        return 1 + sum(count(child) for child in (node.get("children") or []))
+
+    return sum(count(root) for root in ((ir or {}).get("root_components") or []))
+
+
+def _write_ir_file(base_name: str, ui_json_str: str, source: str, image_ref: str) -> None:
+    """T0: every run's IR lands in ui_jsons/ as a durable, versioned source artifact."""
+    try:
+        try:
+            design_ir = json.loads(ui_json_str)
+        except Exception:
+            design_ir = {"raw": str(ui_json_str)}
+        record = {
+            "ir_version": design_ir.get("ir_version", "1.0") if isinstance(design_ir, dict) else "1.0",
+            "source": source,  # capture (heuristic pipeline) | llm_refined (compile step)
+            "image_ref": image_ref,
+            "created_at": time.time(),
+            "design_ir": design_ir,
+        }
+        suffix = ".capture.json" if source == "capture" else ".refined.json"
+        with open(JSONS_DIR / f"{base_name}{suffix}", "w", encoding="utf-8") as fh:
+            json.dump(record, fh, ensure_ascii=False, indent=2)
+    except Exception as ir_err:
+        print(f"WARNING: IR persistence failed: {ir_err}")
+
+
+def save_to_memory(img_np, ui_json_str, code, html, ocr_texts, masks,
+                   target: str = "flutter", refined_ir: str = None):
     global REPO_REVISION
     try:
-        embedding = create_composite_embedding(img_np, ocr_texts, masks)
-        timestamp = str(time.time())
-        base_name = f"ui_{timestamp}"
-       
-        # Save files
-        img_path = str(IMAGES_DIR / f"{base_name}.png")
+        # uuid suffix: jobs now run concurrently, so time.time() alone could
+        # collide (and silently overwrite) on two saves in the same second.
+        base_name = f"ui_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+        image_name = f"{base_name}.png"
+
+        # Image + IR source files survive even when code generation failed,
+        # so the screen can be re-compiled later from its JSON (compile_from_ir).
+        img_path = str(IMAGES_DIR / image_name)
         cv2.imwrite(img_path, cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR))
-       
-        # Save to ChromaDB
-        collection.add(
-            ids=[base_name],
-            embeddings=[embedding.tolist()],
-            metadatas=[{
-                "json_data": ui_json_str,
-                "flutter_code": flutter,
-                "html_code": html,
-                "filename": f"{base_name}.png"
-            }]
-        )
-        REPO_REVISION += 1
-        print(f"INFO: Successfully saved image and codes to ChromaDB vector store (Rev: {REPO_REVISION}).")
+        _write_ir_file(base_name, ui_json_str, "capture", image_name)
+        if refined_ir:
+            _write_ir_file(base_name, refined_ir, "llm_refined", image_name)
+
+        # T1 write-side guard: never persist placeholder/empty code into the repo.
+        if not _code_usable(code, html, target):
+            print("WARNING: compile output unusable (empty or failure placeholder) — "
+                  f"image/IR saved as {base_name}, knowledge-repo write skipped.")
+            return base_name
+
+        # Lock order is always REPO_LOCK -> MODEL_LOCK (never reversed) so the
+        # embedding model + Chroma write + revision bump stay atomic together.
+        with REPO_LOCK:
+            with MODEL_LOCK:
+                embedding = create_composite_embedding(img_np, ocr_texts, masks)
+            collection.add(
+                ids=[base_name],
+                embeddings=[embedding.tolist()],
+                metadatas=[{
+                    "json_data": refined_ir or ui_json_str,
+                    "flutter_code": code if target == "flutter" else "",
+                    "html_code": html,
+                    "code": code,
+                    "target": target,
+                    "filename": image_name,
+                }]
+            )
+            REPO_REVISION += 1
+        print(f"INFO: Saved {base_name} to knowledge repo (target={target}, Rev: {REPO_REVISION}).")
         return base_name
     except Exception as db_err:
         print(f"WARNING: save_to_memory encountered an error: {str(db_err)}")
@@ -317,14 +452,6 @@ def replace_image_paths_recursive(obj, ref_mapping):
         for item in obj:
             replace_image_paths_recursive(item, ref_mapping)
 
-def calculate_hybrid_similarity(new_ir, candidate_ir, new_img, candidate_img):
-    visual_score = 0.85
-    new_nodes = len(json.loads(new_ir).get("root_components", []))
-    cand_nodes = len(json.loads(candidate_ir).get("root_components", []))
-    structural_score = 1.0 - (abs(new_nodes - cand_nodes) / max(new_nodes, cand_nodes, 1))
-    score = (visual_score * 0.3) + (structural_score * 0.4) + (0.8 * 0.3)
-    return score * 100
-
 # --- ENHANCED IR EVALUATION & COVERAGE ENGINE ---
 def _component_html_usable(md) -> bool:
     """True when a Knowledge-Repo component carries renderable HTML code.
@@ -362,7 +489,8 @@ def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) 
             "classification": "NO_MATCH",
             "candidate": None,
             "unresolved_requirements": req_types if req_types else ["UI Components Blueprint"],
-            "summary": "Knowledge Repo has 0 indexed components."
+            "summary": "Knowledge Repo has 0 indexed components.",
+            "repo_revision": REPO_REVISION,
         }
 
     results = collection.query(query_embeddings=[query_emb.tolist()], n_results=min(5, count))
@@ -374,7 +502,8 @@ def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) 
             "classification": "NO_MATCH",
             "candidate": None,
             "unresolved_requirements": req_types,
-            "summary": "No matching candidate vectors found in Knowledge Repo."
+            "summary": "No matching candidate vectors found in Knowledge Repo.",
+            "repo_revision": REPO_REVISION,
         }
 
     metadatas = [m for m in results['metadatas'][0] if m]
@@ -388,7 +517,8 @@ def evaluate_ir_coverage_and_relevance(query_emb: np.ndarray, ui_json_str: str) 
             "classification": "NO_MATCH",
             "candidate": None,
             "unresolved_requirements": req_types,
-            "summary": "No candidate with usable metadata found in Knowledge Repo."
+            "summary": "No candidate with usable metadata found in Knowledge Repo.",
+            "repo_revision": REPO_REVISION,
         }
 
     # Prefer the nearest component that has usable code (html + flutter),
@@ -578,156 +708,191 @@ def step_3_color(masks, img_np):
 
 # --- GEMINI DYNAMIC MODEL GENERATION STAGE (ELABORATE SYNTHESIS ENGINE) ---
 
-def generate_code_with_gemini_model(model_name: str, ui_json_str: str, unresolved: list = None) -> tuple:
+def _compile_output_problem(code_part: str, html_part: str):
+    """T2 output validation (delimiters / parse / size) before accepting a response."""
+    if not code_part:
+        return "missing [TARGET_START]...[TARGET_END] code block"
+    if not html_part:
+        return "missing [HTML_START]...[HTML_END] companion block"
+    if len(code_part.strip()) < 40:
+        return f"target code too short ({len(code_part.strip())} chars)"
+    if len(html_part.strip()) < 20:
+        return f"companion HTML too short ({len(html_part.strip())} chars)"
+    for marker in ("Code synthesis failed", "Failed to extract", "synthesis offline"):
+        if marker in code_part or marker in html_part:
+            return f"failure placeholder in output ({marker})"
+    return None
+
+
+def _parse_compile_response(response_text: str, target: str):
+    """Extract (target_code, companion_html, refined_ir_or_None) from a Gemini response."""
+    def _extract(open_tag: str, close_tag: str) -> str:
+        m = re.search(rf"\[{open_tag}\](.*?)\[{close_tag}\]", response_text, re.DOTALL | re.IGNORECASE)
+        return m.group(1).strip() if m else ""
+
+    code_part = _extract("TARGET_START", "TARGET_END")
+    html_part = _extract("HTML_START", "HTML_END")
+    refined_ir = _extract("IR_START", "IR_END") or None
+
+    if not code_part and target == "flutter":
+        # Legacy delimiter fallback (older prompts emitted [FLUTTER_START]).
+        code_part = _extract("FLUTTER_START", "FLUTTER_END")
+
+    if not code_part or not html_part:
+        code_blocks = re.findall(r"```(?:dart|javascript|jsx|tsx|html|css|xml)?\s*(.*?)\s*```", response_text, re.DOTALL)
+        if len(code_blocks) >= 2:
+            first, second = code_blocks[0], code_blocks[1]
+            target_keywords = ("import", "Widget", "BuildContext", "StyleSheet", "export default")
+            if any(kw in first for kw in target_keywords):
+                code_part = code_part or first
+                html_part = html_part or second
+            else:
+                html_part = html_part or first
+                code_part = code_part or second
+        elif len(code_blocks) == 1:
+            block = code_blocks[0]
+            if any(kw in block for kw in ("Widget", "BuildContext", "StyleSheet", "export default")):
+                code_part = code_part or block
+            else:
+                html_part = html_part or block
+
+    code_part = re.sub(r"^```(?:dart|javascript|jsx|tsx|flutter)?\s*", "", code_part or "")
+    code_part = re.sub(r"\s*```$", "", code_part).strip()
+    html_part = re.sub(r"^```(?:html|xml)?\s*", "", html_part or "")
+    html_part = re.sub(r"\s*```$", "", html_part).strip()
+    return code_part, html_part, refined_ir
+
+
+def generate_code_with_gemini_model(model_name: str, ui_json_str: str, unresolved: list = None,
+                                    image_np: np.ndarray = None, target: str = "flutter") -> tuple:
+    """T2 compile step: DesignIR JSON (+ source screenshot, Tier 4) -> target code +
+    companion HTML (internal verification artifact) + conditional refined IR.
+    Validation failure / API error retries ONCE, then fails loudly (raises) so the
+    job status carries the real error instead of persisting a placeholder.
+    Returns (code, html, refined_ir_or_None)."""
     if not GEMINI_AVAILABLE or not GEMINI_API_KEY or GEMINI_API_KEY == "YOUR_API_KEY_HERE":
-        print("CRITICAL WARNING: Gemini API Key has not been configured in the environment.")
-        return "/* Code synthesis failed: Missing Gemini API Key. */", "<!-- Code synthesis failed: Missing Gemini API Key -->"
-       
+        raise RuntimeError("Gemini API key is not configured on the server")
+
+    target = target if target in COMPILE_TARGETS else "flutter"
+    target_rules = {
+        "flutter": (
+            "The TARGET code is Flutter: a compile-ready StatelessWidget or StatefulWidget with all "
+            "necessary imports, translating the hierarchy into Column, Row, Stack, Container and Padding "
+            "trees, with InkWell/Ink interactions."
+        ),
+        "react_native": (
+            "The TARGET code is a bare React Native component: a functional component using only RN "
+            "primitives (View, Text, ScrollView, TouchableOpacity, StyleSheet.create) — NEVER HTML tags "
+            "or CSS — styled via StyleSheet with exact hex colors."
+        ),
+        "react_js": (
+            "The TARGET code is a React.js functional component (hooks allowed, export default) with "
+            "self-contained styling (style objects or a scoped <style> block) and semantic HTML elements "
+            "inside JSX, using exact hex colors."
+        ),
+    }[target]
+
+    wire_ir = _wire_ir(ui_json_str)
+    print(f"INFO: compile target={target} tokens_per_json~{len(wire_ir) // 4} "
+          f"image_context={'on' if (COMPILE_IMAGE_CONTEXT and image_np is not None) else 'off'}")
+
     unresolved_note = f"\nUnresolved specifications to satisfy:\n{', '.join(unresolved)}" if unresolved else ""
-   
+
     system_instruction = (
-        "You are an Elite Frontend Architect and Senior Flutter Mobile Engineer specializing in pixel-accurate, "
+        "You are an Elite Frontend Architect specializing in pixel-accurate, "
         "production-ready UI reverse-engineering from hierarchical DesignIR specifications.\n\n"
         "CORE ARCHITECTURAL DIRECTIVES:\n"
         "1. STRICT HIERARCHICAL INTEGRITY:\n"
         "   - The input JSON is a nested Tree where parent containers encompass their child elements.\n"
-        "   - Never flatten the component hierarchy. Reflect the parent-child container relationships directly.\n"
-        "   - For Flutter: Translate nested structures into proper Column, Row, Stack, Container, and Padding trees.\n"
-        "   - For HTML/CSS: Translate into clean semantic HTML5 (<header>, <nav>, <main>, <section>, <article>, <footer>) "
-        "     with modern CSS Flexbox and Grid layouts.\n\n"
+        "   - Never flatten the component hierarchy. Reflect the parent-child container relationships directly.\n\n"
         "2. VISUAL STYLING & TYPOGRAPHY RESOLUTION:\n"
         "   - Use exact 'hex_color' attributes for backgrounds, text colors, and borders.\n"
         "   - Use 'bbox' coordinate boxes to derive proportions, margins, alignments, and aspect ratios. "
-        "     NEVER use fragile fixed pixel heights on overall viewports; use flexible, fluid responsive units (rem, %, flex).\n"
-        "   - Honor 'typography' items: inspect their exact 'font_size_est', 'alignment' ('left'|'center'|'right'), and exact wording.\n"
-        "   - Buttons must have interactive hover/focus pseudo-classes or InkWell ripple handlers.\n"
+        "     NEVER use fragile fixed pixel heights on overall viewports; use flexible, fluid responsive units.\n"
+        "   - Honor 'typography' items: positional tuples [text, font_size_est, alignment, bbox] where "
+        "alignment is 'left'|'center'|'right'. Reproduce the exact wording, estimated size and alignment.\n"
+        "   - Buttons must have interactive hover/focus states or InkWell ripple handlers.\n"
         "   - Inputs must include proper placeholder texts, borders, rounded radii, and focus outlines.\n\n"
-        "3. PRODUCTION-GRADE CODE SPECIFICATION:\n"
-        "   - The HTML/CSS output must be self-contained within an integrated <style> block, fully responsive, and styled to render "
-        "     flawlessly in headless rendering engines (Playwright, Chromium).\n"
-        "   - The Flutter output must be a self-contained, compile-ready StatelessWidget or StatefulWidget with all necessary imports.\n\n"
-        "4. MANDATORY DELIMITER FORMATTING:\n"
-        "   - Wrap all Flutter Dart code strictly between [FLUTTER_START] and [FLUTTER_END]\n"
-        "   - Wrap all HTML/CSS code strictly between [HTML_START] and [HTML_END]\n"
-        "   - Do not include explanatory conversational remarks outside these blocks."
+        "3. TARGET-SPECIFIC OUTPUT:\n"
+        f"   - {target_rules}\n\n"
+        "4. MANDATORY DELIMITER FORMATTING (no conversational text outside these blocks):\n"
+        "   - Wrap the TARGET code strictly between [TARGET_START] and [TARGET_END].\n"
+        "   - Also produce a self-contained HTML+CSS reference render of the SAME design, strictly "
+        "between [HTML_START] and [HTML_END] (used only for internal visual verification; keep it faithful).\n"
+        "   - SCREENSHOT GROUND TRUTH: when an image is attached, it is authoritative. If the DesignIR "
+        "JSON is wrong or incomplete relative to it (missing elements, wrong hierarchy/types/labels, or "
+        "visual attributes JSON cannot express such as corner radius, shadows, gradients, icons), output a "
+        "corrected DesignIR — same schema, keep ir_version — strictly between [IR_START] and [IR_END]. "
+        "If the JSON already matches the screenshot, output NOTHING between those markers.\n"
+        "   - The [TARGET] and [HTML] blocks are mandatory; the [IR] block is optional."
     )
     user_prompt = (
-        f"Translate the following Enriched DesignIR JSON blueprint into production-ready Flutter and responsive HTML/CSS code:{unresolved_note}\n\n"
-        f"DesignIR JSON Blueprint:\n{ui_json_str}"
+        f"Translate the following Enriched DesignIR JSON blueprint into production-ready code for the "
+        f"selected target:{unresolved_note}\n\n"
+        f"DesignIR JSON Blueprint (compact):\n{wire_ir}"
     )
 
-    try:
-        model = genai.GenerativeModel(
-            model_name=model_name,
-            system_instruction=system_instruction
-        )
-        response = model.generate_content(user_prompt)
-        response_text = response.text
-       
-        if not response_text:
-            raise ValueError("Empty response received from Google Generative AI gateway.")
-           
-    except Exception as gemini_err:
-        print(f"ERROR: Gemini synthesis failed on model tier '{model_name}': {str(gemini_err)}")
-        traceback.print_exc()
-        return (
-            f"/* Code synthesis failed on model tier {model_name}. Please verify your API keys and parameters. */",
-            f"<!-- Code synthesis failed on model tier {model_name}. Error: {str(gemini_err)} -->"
-        )
+    png_bytes = None
+    if COMPILE_IMAGE_CONTEXT and image_np is not None:
+        try:
+            png_bytes = cv2.imencode(".png", cv2.cvtColor(image_np, cv2.COLOR_RGB2BGR))[1].tobytes()
+        except Exception as img_err:
+            print(f"WARNING: could not attach image context: {img_err}")
 
-    flutter_part = ""
-    html_part = ""
+    response_text = ""
+    last_error = None
+    code_part = html_part = refined_ir = None
+    for attempt in range(2):
+        prompt_text = user_prompt
+        if attempt == 1:
+            prompt_text = (
+                user_prompt
+                + f"\n\nIMPORTANT: A previous attempt was rejected ({last_error}). "
+                "Reply with ONLY the required delimited blocks: [TARGET_START]...[/TARGET_END], "
+                "[HTML_START]...[/HTML_END], and optionally [IR_START]...[/IR_END]. "
+                "No text outside the blocks; both TARGET and HTML blocks are mandatory."
+            )
+        parts = _gemini_parts(prompt_text, png_bytes)
+        try:
+            response_text = _gemini_generate_content(model_name, system_instruction, parts, timeout=180)
+            if not (response_text or "").strip():
+                raise ValueError("Empty response received from Google Generative AI gateway.")
+        except Exception as gemini_err:
+            last_error = str(gemini_err)
+            print(f"WARNING: Gemini synthesis attempt {attempt + 1}/2 failed on '{model_name}': {last_error}")
+            if attempt == 0:
+                continue
+            raise RuntimeError(
+                f"Gemini synthesis failed on model tier '{model_name}' after retry: {last_error}"
+            ) from gemini_err
 
-    flutter_match = re.search(r"\[FLUTTER_START\](.*?)\[FLUTTER_END\]", response_text, re.DOTALL | re.IGNORECASE)
-    if flutter_match:
-        flutter_part = flutter_match.group(1).strip()
-       
-    html_match = re.search(r"\[HTML_START\](.*?)\[HTML_END\]", response_text, re.DOTALL | re.IGNORECASE)
-    if html_match:
-        html_part = html_match.group(1).strip()
+        code_part, html_part, refined_ir = _parse_compile_response(response_text, target)
+        problem = _compile_output_problem(code_part, html_part)
+        if problem is None:
+            break
+        last_error = problem
+        print(f"WARNING: Gemini output attempt {attempt + 1}/2 rejected: {problem}")
+        if attempt == 1:
+            raise RuntimeError(f"Compile output validation failed after retry: {problem}")
 
-    if not flutter_part or not html_part:
-        code_blocks = re.findall(r"```(?:dart|html|css|xml)?\s*(.*?)\s*```", response_text, re.DOTALL)
-        if len(code_blocks) >= 2:
-            if any(kw in code_blocks[0] for kw in ["import", "Widget", "BuildContext"]):
-                flutter_part, html_part = code_blocks[0], code_blocks[1]
-            else:
-                html_part, flutter_part = code_blocks[0], code_blocks[1]
-        elif len(code_blocks) == 1:
-            if any(kw in code_blocks[0] for kw in ["Widget", "BuildContext"]):
-                flutter_part = code_blocks[0]
-            else:
-                html_part = code_blocks[0]
+    # Optional refined IR: accept only when it passes the T0 validation gate
+    # (schema + element count >= ~50% of the input IR).
+    if refined_ir:
+        try:
+            refined_obj = _validate_ir(refined_ir)
+            source_obj = json.loads(ui_json_str) if isinstance(ui_json_str, str) else ui_json_str
+            source_count = _count_ir_elements(source_obj) if isinstance(source_obj, dict) else 0
+            refined_count = _count_ir_elements(refined_obj)
+            if source_count and refined_count < max(1, int(source_count * 0.5)):
+                raise ValueError(
+                    f"refined IR too small ({refined_count} vs {source_count} input elements)"
+                )
+            refined_ir = json.dumps(refined_obj, ensure_ascii=False)
+        except Exception as refine_err:
+            print(f"NOTE: refined IR rejected by validation gate ({refine_err}); keeping capture IR.")
+            refined_ir = None
 
-    flutter_part = re.sub(r"^```(?:dart|flutter)?\s*", "", flutter_part)
-    flutter_part = re.sub(r"\s*```$", "", flutter_part).strip()
-   
-    html_part = re.sub(r"^```(?:html|xml)?\s*", "", html_part)
-    html_part = re.sub(r"\s*```$", "", html_part).strip()
-
-    if not flutter_part:
-        flutter_part = "/* Failed to extract Flutter code layout */"
-    if not html_part:
-        html_part = "<!-- Failed to extract HTML structural layout -->"
-
-    return flutter_part, html_part
-
-def step_4_and_orchestrate(img_np, ui_json_str, texts, masks):
-    query_emb = create_composite_embedding(img_np, texts, masks)
-    results = collection.query(query_embeddings=[query_emb.tolist()], n_results=1)
-   
-    similarity = 0.0
-    candidate = None
-   
-    if results and 'metadatas' in results and results['metadatas'][0]:
-        candidate = results['metadatas'][0][0]
-        candidate_json = candidate.get('json_data', '{}')
-        similarity = calculate_hybrid_similarity(ui_json_str, candidate_json, img_np, None)
-   
-    if similarity >= 90.0 and candidate:
-        return (
-            candidate.get('flutter_code', ''),
-            candidate.get('html_code', ''),
-            f"Cache Hit | Similarity Score: {round(similarity, 1)}%",
-            "gemini-cached",
-            f"Certified Full Match (Similarity {round(similarity, 1)}% >= 90%). Direct retrieval of certified component assets from ChromaDB vector store for zero-latency execution."
-        )
-       
-    if similarity < 60.0:
-        model_name = CODE_MODEL
-        reason = (
-            f"Synthesis Engine Analysis: Novel layout detected (Similarity {round(similarity, 1)}% < 60%). "
-            f"Routing to {CODE_MODEL} for zero-shot architectural synthesis. Performing multi-layer AST layout parsing, "
-            f"automated Flexbox/Grid hierarchy resolution, and contextual component classification."
-        )
-    elif 60.0 <= similarity < 70.0:
-        model_name = CODE_MODEL
-        reason = (
-            f"Synthesis Engine Analysis: Moderate structural overlap ({round(similarity, 1)}%). "
-            f"Routing to {CODE_MODEL} with contextual adaptation. Balancing token throughput and layout refinement."
-        )
-    elif 70.0 <= similarity < 80.0:
-        model_name = CODE_MODEL
-        reason = (
-            f"Synthesis Engine Analysis: High structural affinity ({round(similarity, 1)}%). "
-            f"Routing to {CODE_MODEL} for high-fidelity component reconstruction and responsive alignment optimization."
-        )
-    else:
-        model_name = CODE_MODEL
-        reason = (
-            f"Synthesis Engine Analysis: Near-target component match ({round(similarity, 1)}%). "
-            f"Executing high-speed differential code compilation with {CODE_MODEL}."
-        )
-       
-    print(f"Routing logic: selected model '{model_name}' for score {round(similarity, 1)}%")
-    flutter, html = generate_code_with_gemini_model(model_name, ui_json_str)
-   
-    try:
-        save_to_memory(img_np, ui_json_str, flutter, html, texts, masks)
-    except Exception as save_err:
-        print(f"Database Cache Write Warning: {save_err}")
-       
-    return flutter, html, f"Synthesized with Gemini ({model_name}) | Similarity: {round(similarity, 1)}%", model_name, reason
+    return code_part, html_part, refined_ir
 
 def step_5_json(masks, texts, colors_hex, colors_rgb_str, img_np):
     """
@@ -765,27 +930,25 @@ def step_5_json(masks, texts, colors_hex, colors_rgb_str, img_np):
                 else:
                     align_str = "left"
                
-                t_copy = dict(t)
-                t_copy["alignment"] = align_str
-                typography_list.append(t_copy)
+                # T0 schema slimming: positional tuple [text, font_size_est, alignment, bbox].
+                typography_list.append([
+                    t.get("text", ""),
+                    t.get("font_size_est"),
+                    align_str,
+                    t.get("bbox"),
+                ])
             elif isinstance(t, str) and t.strip():
                 label_parts.append(t)
-                typography_list.append({"text": t, "alignment": "left"})
+                typography_list.append([t, None, "left", None])
 
         joined_label = " ".join([lp for lp in label_parts if lp])
-       
+
         components.append({
-            "id": i,
             "type": "container",
             "bbox": [int(v) for v in bbox],
             "label": joined_label,
             "typography": typography_list,
             "hex_color": colors_hex[i] if i < len(colors_hex) else "#FFFFFF",
-            "rgb_color": colors_rgb_str[i] if i < len(colors_rgb_str) else "rgb(255,255,255)",
-            "visual_features": {
-                "area": bbox[2] * bbox[3],
-                "aspect_ratio": bbox[2] / bbox[3] if bbox[3] > 0 else 1.0
-            },
             "children": []
         })
 
@@ -807,9 +970,16 @@ def step_5_json(masks, texts, colors_hex, colors_rgb_str, img_np):
         if not is_child:
             root_elements.append(components[i])
 
+    def _typo_alignment(entry):
+        if isinstance(entry, dict):
+            return entry.get("alignment")
+        if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+            return entry[2]
+        return None
+
     def classify(comp):
         lower_text = comp['label'].lower()
-        has_center_typo = any(t.get("alignment") == "center" for t in comp.get("typography", []))
+        has_center_typo = any(_typo_alignment(t) == "center" for t in comp.get("typography", []))
        
         if any(kw in lower_text for kw in ["login", "submit", "button", "next", "sign in", "sign up", "continue"]):
             comp['type'] = "button"
@@ -828,6 +998,7 @@ def step_5_json(masks, texts, colors_hex, colors_rgb_str, img_np):
 
     design_ir = {
         "ir_type": "DesignIR_Enriched",
+        "ir_version": "1.0",
         "metadata": {
             "total_elements": len(components),
             "image_size": [img_np.shape[1], img_np.shape[0]],
@@ -838,18 +1009,19 @@ def step_5_json(masks, texts, colors_hex, colors_rgb_str, img_np):
    
     return json.dumps(design_ir, indent=2), json.dumps(design_ir), "Step 5 Done: Enriched Hierarchical JSON"
 
-def step_6_code(ui_json_str, cached_flutter, cached_html, img_np, match_id, texts, masks):
-    if match_id and match_id != "New Screen Identified":
-        return cached_flutter, cached_html, f"Database Cache Hit (Matched: {match_id})"
-       
-    flutter, html = generate_code_with_gemini_model(CODE_MODEL, ui_json_str)
-   
+def step_6_code(ui_json_str, img_np, texts, masks, target: str = "flutter"):
+    """Ingest-time compile: ALWAYS generate. The old match_id sentinel made every
+    folder/zip ingest take the cache branch and store empty code (T1 fix);
+    save_to_memory (with its write-side guard) runs inside this call."""
+    code, html, refined = generate_code_with_gemini_model(
+        CODE_MODEL, ui_json_str, None, image_np=img_np, target=target)
     try:
-        save_to_memory(img_np, ui_json_str, flutter, html, texts, masks)
+        save_to_memory(img_np, ui_json_str, code, html, texts, masks,
+                       target=target, refined_ir=refined)
     except Exception as save_err:
         print(f"Database Cache Write Warning: {save_err}")
-       
-    return flutter, html, f"Synthesized with Gemini API ({CODE_MODEL})"
+
+    return code, html, f"Synthesized with Gemini API ({CODE_MODEL})"
 
 # --- HYBRID RENDERING ENGINE ---
 
@@ -1011,6 +1183,7 @@ def health():
         "repo_revision": REPO_REVISION,
         "indexed_components": collection.count(),
         "gemini_configured": bool(GEMINI_API_KEY and GEMINI_AVAILABLE),
+        "stages": PIPELINE_STAGES,
     }
 
 ingestion_status = {"current_file": "", "processed": 0, "total": 0}
@@ -1040,17 +1213,22 @@ def _create_job(kind: str) -> dict:
         "progress": {"current_file": "", "processed": 0, "total": 0},
         "result": None,
         "error": None,
+        "partial": None,
+        "cancel_requested": False,
         "created_at": time.time(),
     }
     _prune_jobs()
     JOBS[job["job_id"]] = job
     return job
 
-def _run_job(job: dict, target, *args):
+def _run_job(job: dict, fn, *args):
+    """Run a job worker in its own thread. No global pipeline lock: shared GPU
+    models and repo writes are guarded inside the pipeline itself (MODEL_LOCK /
+    REPO_LOCK), so the network-bound compile stage never blocks other jobs."""
     job["status"] = "running"
+    job["stage"] = "Starting"
     try:
-        with PIPELINE_LOCK:
-            job["result"] = target(job, *args)
+        job["result"] = fn(job, *args)
         job["status"] = "completed"
         job["stage"] = "Completed"
     except Exception as err:
@@ -1058,14 +1236,20 @@ def _run_job(job: dict, target, *args):
         job["status"] = "failed"
         job["stage"] = "Failed"
         job["error"] = str(err)
+        # T4: surface whatever earlier stages produced instead of losing it.
+        if job.get("partial"):
+            job["result"] = job["partial"]
 
-def _spawn_job(job: dict, target, *args):
-    threading.Thread(target=_run_job, args=(job, target, *args), daemon=True).start()
+def _spawn_job(job: dict, fn, *args):
+    threading.Thread(target=_run_job, args=(job, fn, *args), daemon=True).start()
 
 def _job_view(job: dict) -> dict:
     view = dict(job)
-    if job["status"] != "completed":
-        view = {k: v for k, v in view.items() if k != "result"}
+    # T4: include partial/final result once available (also on failure).
+    if job["status"] != "completed" and not job.get("result"):
+        view = {k: v for k, v in view.items() if k not in ("result", "partial")}
+    else:
+        view.pop("partial", None)
     return view
 
 @app.get("/api/jobs/{job_id}")
@@ -1073,6 +1257,18 @@ async def get_job(job_id: str, _=Depends(require_api_key)):
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Unknown job id")
+    return _job_view(job)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, _=Depends(require_api_key)):
+    """Request cooperative cancellation (checked between pipeline stages/screens)."""
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Unknown job id")
+    if job["status"] in ("queued", "running"):
+        job["cancel_requested"] = True
+        job["stage"] = "Cancelling..."
     return _job_view(job)
 
 class _StageLog(list):
@@ -1086,7 +1282,11 @@ class _StageLog(list):
         self._job["stage"] = f"Stage {entry.get('stage', '?')}: {entry.get('name', '')}"
 
 # --- Process UI Pipeline ---
-def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_only: bool = False) -> dict:
+def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_only: bool = False,
+                         target: str = "flutter") -> dict:
+    # T4: collected progressively so a later-stage failure still returns what we have.
+    partial = {"status": "Partial pipeline result", "target": target}
+    first_kut_logs = []
     try:
         first_kut_logs = _StageLog(job)
         total_start_time = time.perf_counter()
@@ -1096,8 +1296,9 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
         t_start = time.perf_counter()
         img_np = bytes_to_numpy(contents)
         pil_img = Image.fromarray(img_np)
-       
-        viz, masks, raw_np, _ = step_1_sam(pil_img)
+
+        with MODEL_LOCK:  # SAM is a shared GPU model - serialize only the inference
+            viz, masks, raw_np, _ = step_1_sam(pil_img)
         t_duration = time.perf_counter() - t_start
         first_kut_logs.append({
             "stage": 1,
@@ -1107,10 +1308,18 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "status": "Success",
             "meta": f"Identified {len(masks)} structural mask regions."
         })
-       
+
+        if not masks:
+            raise RuntimeError(
+                "SAM segmentation produced no masks for this image — cannot build DesignIR. "
+                "Try a sharper or larger screenshot."
+            )
+        partial["sam_preview"] = numpy_to_base64(viz)
+
         # --- STAGE 2: KNOWLEDGE FOUNDRY (RAPIDOCR) ---
         t_start = time.perf_counter()
-        texts, _, _ = step_2_ocr(masks, pil_img)
+        with MODEL_LOCK:  # RapidOCR onnx session is not thread-safe
+            texts, _, _ = step_2_ocr(masks, pil_img)
         colors_hex, colors_rgb_str, _ = step_3_color(masks, raw_np)
         t_duration = time.perf_counter() - t_start
        
@@ -1123,11 +1332,14 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "status": "Success",
             "meta": f"Extracted {total_text_blocks} typography nodes and color properties."
         })
+        partial["ocr_text"] = texts
+        partial["colors"] = colors_hex
        
         # --- STAGE 3: KNOWLEDGE STRUCTURING & INDEXING ---
         t_start = time.perf_counter()
         ui_json, _, _ = step_5_json(masks, texts, colors_hex, colors_rgb_str, raw_np)
-        comp_emb = create_composite_embedding(raw_np, texts, masks)
+        with MODEL_LOCK:  # CLIP + text embedding models are shared globals
+            comp_emb = create_composite_embedding(raw_np, texts, masks)
         t_duration = time.perf_counter() - t_start
         first_kut_logs.append({
             "stage": 3,
@@ -1137,6 +1349,7 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "status": "Success",
             "meta": f"Formulated embedding coordinates: dim={len(comp_emb)}."
         })
+        partial["json"] = ui_json
        
         # --- STAGE 4: IR ENGINE EVALUATION & CLASSIFICATION ---
         t_start = time.perf_counter()
@@ -1156,6 +1369,12 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "status": "Success",
             "meta": f"Result: {match_status} | Rel: {int(relevance_score*100)}% | Cov: {int(coverage_score*100)}%"
         })
+        partial.update({
+            "ir_match_status": match_status,
+            "relevance_score": relevance_score,
+            "coverage_score": coverage_score,
+            "unresolved_requirements": unresolved,
+        })
 
         if evaluate_only:
             return {
@@ -1174,10 +1393,15 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
 
         # --- STAGE 5: INTELLIGENT ORCHESTRATION & SYNTHESIS ---
         t_start = time.perf_counter()
-        if match_status == "FULL_MATCH" and candidate and not force_ai and _component_html_usable(candidate):
-            flutter = candidate.get("flutter_code", "")
+        refined_ir = None
+        artifact_ref = None
+        if (match_status == "FULL_MATCH" and candidate and not force_ai
+                and _component_html_usable(candidate)
+                and candidate.get("target", "flutter") == target):
+            code = candidate.get("code") or candidate.get("flutter_code", "")
             html = candidate.get("html_code", "")
             model_used = "Knowledge-Repo-VectorDB"
+            artifact_ref = Path(str(candidate.get("filename") or "")).stem or None
             reasoning = (
                 f"Synthesis Engine Resolution: Certified Full Match (Relevance: {round(relevance_score*100, 1)}%, "
                 f"Coverage: {round(coverage_score*100, 1)}%). Direct retrieval of verified components from ChromaDB."
@@ -1189,13 +1413,16 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             reasoning = (
                 f"Synthesis Engine Resolution: Routed to {CODE_MODEL} based on {match_status} "
                 f"(Relevance: {round(relevance_score*100, 1)}%, Coverage: {round(coverage_score*100, 1)}%). "
-                f"Synthesizing layout with RapidOCR typography boundaries, flexbox/grid hierarchy, and tokens."
+                f"Compiling target={target} from wire-format DesignIR with screenshot ground truth (Tier 4)."
             )
-            flutter, html = generate_code_with_gemini_model(model_used, ui_json, unresolved)
-            similarity_logs = f"Synthesized with Gemini ({model_used}) | Match: {match_status}"
+            _validate_ir(ui_json)  # T0: reject malformed IR before spending the call
+            code, html, refined_ir = generate_code_with_gemini_model(
+                model_used, ui_json, unresolved, image_np=raw_np, target=target)
+            similarity_logs = f"Synthesized with Gemini ({model_used}) | Match: {match_status} | target={target}"
             cache_hit = False
             try:
-                save_to_memory(raw_np, ui_json, flutter, html, texts, masks)
+                artifact_ref = save_to_memory(raw_np, ui_json, code, html, texts, masks,
+                                              target=target, refined_ir=refined_ir)
             except Exception as save_err:
                 print(f"Database Cache Write Warning: {save_err}")
 
@@ -1207,6 +1434,14 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "duration": round(t_duration, 3),
             "status": "Success",
             "meta": f"Engine: {model_used}"
+        })
+        partial.update({
+            "code": code,
+            "html": html,
+            "refined_ir": refined_ir,
+            "artifact_ref": artifact_ref,
+            "model_used": model_used,
+            "reasoning": reasoning,
         })
        
         # --- STAGE 6: HTML VISUAL RENDERING AND CLIP ALIGNMENT CHECK ---
@@ -1226,17 +1461,25 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "status": "Success",
             "meta": f"Calculated visual reconstruction alignment score: {clip_visual_similarity}%"
         })
+        partial.update({
+            "html_render_preview": rendered_b64,
+            "clip_similarity": clip_visual_similarity,
+        })
        
         # --- STAGE 7: PROMOTION GOVERNANCE ---
         t_start = time.perf_counter()
-        if not cache_hit and (len(flutter) > 100 or len(html) > 100):
+        if not cache_hit and (len(code) > 100 or len(html) > 100):
             try:
-                timestamp = str(int(time.time()))
+                # uuid suffix: batch screens can compile within the same second
+                timestamp = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
                 with open(HTML_DIR / f"build_{timestamp}.html", "w", encoding="utf-8") as f_html:
                     f_html.write(html)
-                with open(DART_DIR / f"build_{timestamp}.dart", "w", encoding="utf-8") as f_flutter:
-                    f_flutter.write(flutter)
-                promotion_msg = "Promoted and stored component into target codebase directory."
+                # NOTE: this used to reference a removed `flutter` variable, so the
+                # NameError was swallowed and every run reported "Skipped".
+                code_ext = {"flutter": ".dart", "react_native": ".js", "react_js": ".jsx"}.get(target, ".js")
+                with open(CODE_DIR / f"build_{timestamp}{code_ext}", "w", encoding="utf-8") as f_code:
+                    f_code.write(code)
+                promotion_msg = f"Promoted component into target codebase directory (target={target})."
             except Exception as fe:
                 promotion_msg = f"Skipped local file storage: {str(fe)}"
         else:
@@ -1254,7 +1497,6 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
        
         total_duration = time.perf_counter() - total_start_time
         sam_preview_b64 = numpy_to_base64(viz)
-       
         return {
             "status": "Completed FirstKutAI Pipeline Integration",
             "ir_match_status": match_status,
@@ -1262,31 +1504,17 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
             "coverage_score": coverage_score,
             "unresolved_requirements": unresolved,
             "model_used": model_used,
-            "model_engine": model_used,
             "reasoning": reasoning,
-            "model_reason": reasoning,
             "similarity": similarity_logs,
-            "similarity_logs": similarity_logs,
-            "similarityLogs": similarity_logs,
+            # T5 canonical result schema (single field per artifact).
+            "code": code,
+            "target": target,
+            "refined_ir": refined_ir,
+            "artifact_ref": artifact_ref,
             "json": ui_json,
-            "ui_json": ui_json,
-            "uiJson": ui_json,
-            "flutter": flutter,
-            "flutter_code": flutter,
-            "flutterCode": flutter,
-            "flutter_output": flutter,
-            "flutterOutput": flutter,
             "html": html,
-            "html_code": html,
-            "htmlCode": html,
-            "html_css": html,
-            "htmlCss": html,
-            "html_css_output": html,
-            "htmlCssOutput": html,
             "sam_preview": sam_preview_b64,
-            "samPreview": sam_preview_b64,
             "ocr_text": texts,
-            "ocrText": texts,
             "colors": colors_hex,
             "html_render_preview": rendered_b64,
             "clip_similarity": clip_visual_similarity,
@@ -1297,6 +1525,12 @@ def _process_ui_pipeline(job, contents: bytes, force_ai: bool = False, evaluate_
         }
     except Exception as e:
         traceback.print_exc()
+        partial["error"] = str(e)
+        partial["performance_metrics"] = {
+            "steps": list(first_kut_logs) if first_kut_logs else [],
+            "total_duration_sec": round(time.perf_counter() - total_start_time, 3) if "total_start_time" in locals() else 0,
+        }
+        job["partial"] = partial
         raise RuntimeError(f"Visual code synthesis pipeline failed: {str(e)}") from e
 
 @app.post("/api/process_ui")
@@ -1304,18 +1538,143 @@ async def process_ui(
     file: UploadFile = File(...),
     force_ai: Optional[bool] = Form(False),
     evaluate_only: Optional[bool] = Form(False),
+    target: Optional[str] = Form("flutter"),
     _=Depends(require_api_key)
 ):
     contents = await file.read()
     if not contents:
         raise HTTPException(status_code=400, detail="Empty file upload")
 
+    target = (target or "flutter").strip().lower().replace("-", "_")
+    if target not in COMPILE_TARGETS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown target '{target}'. Choose one of: {', '.join(COMPILE_TARGETS)}",
+        )
+
     job = _create_job("process_ui")
-    _spawn_job(job, _process_ui_pipeline, contents, force_ai, evaluate_only)
+    _spawn_job(job, _process_ui_pipeline, contents, force_ai, evaluate_only, target)
     return {
         "job_id": job["job_id"],
         "status": job["status"],
+        "target": target,
         "message": "Pipeline started. Poll /api/jobs/" + job["job_id"],
+    }
+
+# --- T2: recompile from persisted DesignIR (perceive once, compile many) -----
+def _resolve_ir_record(ir_ref: str):
+    """Load a persisted DesignIR record from ui_jsons/. Prefers the LLM-refined
+    source (canonical) and falls back to the original capture."""
+    name = Path(str(ir_ref)).name  # never trust a path from the client
+    for suffix in (".refined.json", ".capture.json", ".json"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    for suffix in (".refined.json", ".capture.json"):
+        path = JSONS_DIR / f"{name}{suffix}"
+        if path.exists():
+            with open(path, "r", encoding="utf-8") as fh:
+                return json.load(fh), name
+    raise HTTPException(status_code=404, detail=f"No persisted DesignIR found for '{ir_ref}'")
+
+
+def _load_ir_image(image_ref: str):
+    """Tier 4 source screenshot for a stored IR (None if it is gone)."""
+    if not image_ref:
+        return None
+    path = IMAGES_DIR / Path(str(image_ref)).name
+    if not path.exists():
+        return None
+    try:
+        return bytes_to_numpy(path.read_bytes())
+    except Exception as img_err:
+        print(f"NOTE: could not load IR source image: {img_err}")
+        return None
+
+
+def _compile_from_ir_job(job, record: dict, base_name: str, image_np, target: str) -> dict:
+    logs = _StageLog(job)
+    total_start = time.perf_counter()
+
+    design_ir = record.get("design_ir", record)
+    ui_json = design_ir if isinstance(design_ir, str) else json.dumps(design_ir, ensure_ascii=False)
+
+    job["stage"] = "Stage 1/2: DesignIR validation"
+    _validate_ir(ui_json)  # raises before spending a Gemini call
+    logs.append({
+        "stage": 1,
+        "name": "DesignIR Validation",
+        "desc": "Loaded stored source-of-truth IR and validated its schema.",
+        "duration": 0.0,
+        "status": "Success",
+        "meta": f"source={record.get('source', 'unknown')} "
+                f"image_context={'on' if image_np is not None else 'off'}",
+    })
+
+    job["stage"] = "Stage 2/2: Compiling target code"
+    t_start = time.perf_counter()
+    code, html, refined = generate_code_with_gemini_model(
+        CODE_MODEL, ui_json, None, image_np=image_np, target=target)
+    duration = time.perf_counter() - t_start
+    logs.append({
+        "stage": 2,
+        "name": "Compile (JSON -> code)",
+        "desc": f"Compiled target={target} from stored DesignIR without re-running perception.",
+        "duration": round(duration, 3),
+        "status": "Success" if _code_usable(code, html, target) else "Failed",
+        "meta": f"model={CODE_MODEL}",
+    })
+
+    if refined and base_name:
+        # The refined IR becomes the canonical source for the next recompile.
+        _write_ir_file(base_name, refined, "llm_refined", record.get("image_ref", ""))
+
+    return {
+        "status": f"Compiled target={target} from stored DesignIR",
+        "code": code,
+        "target": target,
+        "html": html,
+        "json": ui_json,
+        "refined_ir": refined,
+        "model_used": CODE_MODEL,
+        "reasoning": "Recompile from persisted DesignIR (perception stages skipped).",
+        "performance_metrics": {
+            "steps": logs,
+            "total_duration_sec": round(time.perf_counter() - total_start, 3),
+        },
+    }
+
+
+class CompileFromIRPayload(BaseModel):
+    ir_ref: Optional[str] = None   # base name from a previous run, e.g. ui_1712..._ab12cd34
+    ir: Optional[Any] = None       # or pass the DesignIR directly
+    target: Optional[str] = "flutter"
+
+
+@app.post("/api/compile_from_ir")
+async def compile_from_ir(payload: CompileFromIRPayload, _=Depends(require_api_key)):
+    target = (payload.target or "flutter").strip().lower().replace("-", "_")
+    if target not in COMPILE_TARGETS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown target '{target}'. Choose one of: {', '.join(COMPILE_TARGETS)}",
+        )
+
+    if payload.ir_ref:
+        record, base_name = _resolve_ir_record(payload.ir_ref)
+    elif payload.ir is not None:
+        record, base_name = {"design_ir": payload.ir, "source": "upload"}, ""
+    else:
+        raise HTTPException(status_code=400, detail="Provide ir_ref (a stored run) or ir (raw DesignIR)")
+
+    image_np = _load_ir_image(record.get("image_ref", ""))
+    job = _create_job("compile_from_ir")
+    _spawn_job(job, _compile_from_ir_job, record, base_name, image_np, target)
+    return {
+        "job_id": job["job_id"],
+        "status": job["status"],
+        "target": target,
+        "message": "Compile started. Poll /api/jobs/" + job["job_id"],
     }
 
 INGEST_TMP_DIR = DATA_DIR / "tmp_ingest"
@@ -1338,21 +1697,26 @@ def _ingest_folder_pipeline(job, entries):
                 img_np = bytes_to_numpy(contents)
 
                 pil_img = Image.fromarray(img_np)
-                viz, masks, raw_np, _ = step_1_sam(pil_img)
-                texts, _, _ = step_2_ocr(masks, pil_img)
+                with MODEL_LOCK:  # shared SAM + RapidOCR globals (lock redesign)
+                    viz, masks, raw_np, _ = step_1_sam(pil_img)
+                    texts, _, _ = step_2_ocr(masks, pil_img)
                 colors_hex, colors_rgb_str, _ = step_3_color(masks, raw_np)
 
                 ui_json, _, _ = step_5_json(masks, texts, colors_hex, colors_rgb_str, raw_np)
 
-                flutter, html, _ = step_6_code(ui_json, "", "", raw_np, "New Screen", texts, masks)
+                # T1: compile + guarded save happen inside step_6_code (the old
+                # external save_to_memory call persisted empty code from the
+                # broken cache branch).
+                step_6_code(ui_json, raw_np, texts, masks)
 
-                save_to_memory(raw_np, ui_json, flutter, html, texts, masks)
-
-                ingestion_status["processed"] += 1
+                results["processed"] += 1
             except Exception as e:
                 print(f"Error processing {filename}: {e}")
                 results["errors"].append({"filename": filename, "error": str(e)})
             finally:
+                # Advance the progress counter for EVERY attempt (success or
+                # failure) so a run of bad files can't freeze the progress bar.
+                ingestion_status["processed"] += 1
                 try:
                     os.remove(path)
                 except OSError:
@@ -1396,24 +1760,30 @@ def _ingest_zip_pipeline(job, contents):
             raise ValueError("The ZIP archive contains no supported images")
 
         job["progress"] = {"current_file": "", "processed": 0, "total": len(entries)}
+        attempted = 0
         for info in entries[:500]:
             filename = Path(info.filename).name
-            job["progress"] = {"current_file": filename, "processed": results["processed"], "total": len(entries)}
+            job["progress"] = {"current_file": filename, "processed": attempted, "total": len(entries)}
             if info.file_size > 20 * 1024 * 1024:
                 results["errors"].append({"file": filename, "error": "Image exceeds 20 MB"})
+                attempted += 1
                 continue
             try:
                 image = Image.fromarray(bytes_to_numpy(archive.read(info)))
-                _, masks, raw_np, _ = step_1_sam(image)
-                texts, _, _ = step_2_ocr(masks, image)
+                with MODEL_LOCK:  # shared SAM + RapidOCR globals (lock redesign)
+                    _, masks, raw_np, _ = step_1_sam(image)
+                    texts, _, _ = step_2_ocr(masks, image)
                 colors_hex, colors_rgb_str, _ = step_3_color(masks, raw_np)
                 ui_json, _, _ = step_5_json(masks, texts, colors_hex, colors_rgb_str, raw_np)
-                flutter, html, _ = step_6_code(ui_json, "", "", raw_np, filename, texts, masks)
-                save_to_memory(raw_np, ui_json, flutter, html, texts, masks)
+                # T1: compile + guarded save happen inside step_6_code (no more empty-code writes).
+                step_6_code(ui_json, raw_np, texts, masks)
                 results["processed"] += 1
             except Exception as err:
                 results["errors"].append({"file": filename, "error": str(err)})
-            job["progress"] = {"current_file": filename, "processed": results["processed"], "total": len(entries)}
+            # Count every attempt, not just successes, so the progress bar can
+            # never stall on a run of failures.
+            attempted += 1
+            job["progress"] = {"current_file": filename, "processed": attempted, "total": len(entries)}
 
     if len(entries) > 500:
         results["errors"].append({"file": "archive", "error": "Only the first 500 images were processed"})
@@ -1615,6 +1985,79 @@ async def ingest_github_repo(payload: GitRepoPayload, _=Depends(require_api_key)
     _spawn_job(job, _ingest_github_pipeline, payload.repo_url, payload.branch)
     return {"job_id": job["job_id"], "status": job["status"]}
 
+# --- T6: KNOWLEDGE BASE QUERY ENDPOINT ---
+
+class KBSearchPayload(BaseModel):
+    query: str
+    collection: str = "documents_kb"   # documents_kb | code_repo_kb
+    top_k: int = 5
+
+
+_KB_SEARCH_COLLECTIONS = {
+    "documents": "documents_kb",
+    "doc": "documents_kb",
+    "documents_kb": "documents_kb",
+    "code": "code_repo_kb",
+    "repo": "code_repo_kb",
+    "code_repo": "code_repo_kb",
+    "code_repo_kb": "code_repo_kb",
+}
+
+
+@app.post("/api/kb/search")
+async def kb_search(payload: KBSearchPayload, _=Depends(require_api_key)):
+    query = (payload.query or "").strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Query must not be empty")
+    collection_name = _KB_SEARCH_COLLECTIONS.get((payload.collection or "documents_kb").strip().lower())
+    if not collection_name:
+        raise HTTPException(status_code=400, detail="collection must be 'documents_kb' or 'code_repo_kb'")
+    top_k = max(1, min(int(payload.top_k or 5), 50))
+    target_collection = documents_collection if collection_name == "documents_kb" else code_collection
+
+    try:
+        total_indexed = target_collection.count()
+    except Exception as err:
+        raise HTTPException(status_code=500, detail=f"Knowledge base unavailable: {err}") from err
+    if total_indexed == 0:
+        return {"query": query, "collection": collection_name, "count": 0,
+                "total_indexed": 0, "results": []}
+
+    with MODEL_LOCK:  # shared embedding model
+        query_embedding = text_model.encode(query[:2000]).tolist()
+
+    try:
+        raw = target_collection.query(
+            query_embeddings=[query_embedding],
+            n_results=min(top_k, total_indexed),
+            include=["documents", "metadatas", "distances"],
+        )
+    except Exception as err:
+        raise HTTPException(status_code=500, detail=f"Knowledge base query failed: {err}") from err
+
+    ids = (raw.get("ids") or [[]])[0]
+    docs = (raw.get("documents") or [[]])[0]
+    metas = (raw.get("metadatas") or [[]])[0]
+    dists = (raw.get("distances") or [[]])[0]
+    results = []
+    for i, rid in enumerate(ids):
+        dist = float(dists[i]) if i < len(dists) and dists[i] is not None else None
+        results.append({
+            "id": rid,
+            "document": docs[i] if i < len(docs) else "",
+            "metadata": metas[i] if i < len(metas) and metas[i] else {},
+            "distance": round(dist, 4) if dist is not None else None,
+            "similarity": round(max(0.0, min(1.0, 1.0 - dist / 2.0)), 4) if dist is not None else None,
+        })
+    return {
+        "query": query,
+        "collection": collection_name,
+        "count": len(results),
+        "total_indexed": total_indexed,
+        "results": results,
+    }
+
+
 @app.get("/figma-api/v1/files/{file_key}")
 async def proxy_figma_file(file_key: str, x_figma_token: Optional[str] = Header(None), _=Depends(require_api_key)):
     if not x_figma_token:
@@ -1725,7 +2168,7 @@ def _strip_code_fences(text: str) -> str:
 @app.post("/api/figma/generate")
 def figma_generate(payload: FigmaGeneratePayload, _=Depends(require_api_key)):
     if not GEMINI_AVAILABLE:
-        raise HTTPException(status_code=503, detail="google-generativeai is not installed on the server")
+        raise HTTPException(status_code=503, detail="No supported Gemini SDK installed (google-genai or google-generativeai)")
     if not GEMINI_API_KEY or GEMINI_API_KEY == "YOUR_API_KEY_HERE":
         raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured on the server")
 
@@ -1736,15 +2179,13 @@ def figma_generate(payload: FigmaGeneratePayload, _=Depends(require_api_key)):
     )
 
     try:
-        model = genai.GenerativeModel(
-            model_name=FIGMA_CODE_MODEL,
-            system_instruction=(
-                "You are an expert frontend engineer. Return ONLY the code, no explanations. "
-                "Strip markdown fences if present."
-            ),
+        response_text = _gemini_generate_content(
+            FIGMA_CODE_MODEL,
+            "You are an expert frontend engineer. Return ONLY the code, no explanations. "
+            "Strip markdown fences if present.",
+            [prompt_text],
         )
-        response = model.generate_content(prompt_text)
-        code = _strip_code_fences(getattr(response, "text", "") or "")
+        code = _strip_code_fences(response_text)
     except Exception as gemini_err:
         traceback.print_exc()
         raise HTTPException(status_code=502, detail=f"Gemini generation failed: {str(gemini_err)}")
@@ -1753,6 +2194,784 @@ def figma_generate(payload: FigmaGeneratePayload, _=Depends(require_api_key)):
         raise HTTPException(status_code=502, detail="Gemini returned an empty response")
 
     return {"code": code, "model": FIGMA_CODE_MODEL}
+
+# ── T3: BATCH & SCAFFOLD ─────────────────────────────────────────────────────
+PROJECTS_DIR = DATA_DIR / "projects"
+PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+BATCH_MAX_SCREENS = int(os.environ.get("BATCH_MAX_SCREENS", "20"))
+TARGET_CODE_EXT = {"flutter": ".dart", "react_native": ".js", "react_js": ".jsx"}
+TEXT_FILE_EXTS = {".dart", ".js", ".jsx", ".json", ".yaml", ".yml", ".html", ".css", ".md", ".txt", ".xml"}
+
+# ---- deterministic scaffold templates (glue is generated, never LLM-written) ----
+_FLUTTER_PUBSPEC = """name: generated_ui
+description: Generated from DesignIR screens (FirstKutAI)
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+"""
+
+_FLUTTER_THEME = """import 'package:flutter/material.dart';
+
+const Color seedColor = Color(0xFF__SEED__);
+final ThemeData appTheme = ThemeData(
+  colorSchemeSeed: seedColor,
+  useMaterial3: true,
+);
+"""
+
+_FLUTTER_MAIN = """import 'package:flutter/material.dart';
+import 'theme.dart';
+__IMPORTS__
+
+void main() => runApp(const GeneratedApp());
+
+class GeneratedApp extends StatelessWidget {
+  const GeneratedApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Generated UI',
+      debugShowCheckedModeBanner: false,
+      theme: appTheme,
+      home: const ScreenIndex(),
+    );
+  }
+}
+
+class ScreenIndex extends StatelessWidget {
+  const ScreenIndex({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Generated Screens')),
+      body: ListView(
+        children: [
+__ROUTES__
+        ],
+      ),
+    );
+  }
+}
+"""
+
+_RN_PACKAGE_JSON = """{
+  "name": "GeneratedRNApp",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "android": "react-native run-android",
+    "ios": "react-native run-ios",
+    "start": "react-native start"
+  },
+  "dependencies": {
+    "react": "18.2.0",
+    "react-native": "0.73.6"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.20.0",
+    "@babel/preset-env": "^7.20.2",
+    "@babel/runtime": "^7.20.0",
+    "metro-react-native-babel-preset": "0.77.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
+"""
+
+_RN_INDEX_JS = """import {AppRegistry} from 'react-native';
+import App from './App';
+import {name as appName} from './app.json';
+
+AppRegistry.registerComponent(appName, () => App);
+"""
+
+_RN_BABEL_JS = """module.exports = {
+  presets: ['module:metro-react-native-babel-preset'],
+};
+"""
+
+_RN_METRO_JS = """module.exports = {
+  transformer: {
+    getTransformOptions: async () => ({
+      transform: {
+        experimentalImportSupport: false,
+        inlineRequires: true,
+      },
+    }),
+  },
+};
+"""
+
+_RN_APP_JS = """import React, {useState} from 'react';
+import {
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+__IMPORTS__
+
+const SCREENS = [
+__SCREEN_ENTRIES__
+];
+
+export default function App() {
+  const [active, setActive] = useState(null);
+
+  if (active === null) {
+    return (
+      <SafeAreaView style={styles.root}>
+        <ScrollView contentContainerStyle={styles.list}>
+          <Text style={styles.title}>Generated Screens</Text>
+          {SCREENS.map((screen, index) => (
+            <TouchableOpacity
+              key={screen.name}
+              style={styles.item}
+              onPress={() => setActive(index)}>
+              <Text style={styles.itemText}>{screen.name}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  const ActiveScreen = SCREENS[active].component;
+  return (
+    <SafeAreaView style={styles.root}>
+      <View style={styles.screen}>
+        <TouchableOpacity style={styles.back} onPress={() => setActive(null)}>
+          <Text style={styles.backText}>{'<'} Back</Text>
+        </TouchableOpacity>
+        <ActiveScreen />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {flex: 1, backgroundColor: '#ffffff'},
+  list: {padding: 24},
+  title: {fontSize: 24, fontWeight: '700', marginBottom: 16, color: '#111111'},
+  item: {paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#e5e5e5'},
+  itemText: {fontSize: 16, color: '#111111'},
+  screen: {flex: 1},
+  back: {padding: 12},
+  backText: {fontSize: 16, color: '#2563eb'},
+});
+"""
+
+_REACT_PACKAGE_JSON = """{
+  "name": "generated-react-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "vite": "^5.3.1"
+  }
+}
+"""
+
+_REACT_VITE_CONFIG = """import {defineConfig} from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+});
+"""
+
+_REACT_INDEX_HTML = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Generated UI</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+"""
+
+_REACT_MAIN_JSX = """import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App.jsx';
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);
+"""
+
+_REACT_APP_JSX = """import React, {useState} from 'react';
+__IMPORTS__
+
+const SCREENS = [
+__SCREEN_ENTRIES__
+];
+
+export default function App() {
+  const [active, setActive] = useState(null);
+  const ActiveScreen = active === null ? null : SCREENS[active].component;
+
+  if (!ActiveScreen) {
+    return (
+      <div style={{minHeight: '100vh', background: '#f5f5f7', padding: 24, fontFamily: 'system-ui, sans-serif'}}>
+        <h1 style={{fontSize: 24, marginBottom: 16}}>Generated Screens</h1>
+        {SCREENS.map((screen, index) => (
+          <button
+            key={screen.name}
+            onClick={() => setActive(index)}
+            style={{display: 'block', width: '100%', textAlign: 'left', padding: 14, marginBottom: 8, background: '#ffffff', border: '1px solid #e5e5e5', borderRadius: 8, cursor: 'pointer', fontSize: 16}}
+          >
+            {screen.name}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <button onClick={() => setActive(null)} style={{margin: 12, padding: '6px 12px', cursor: 'pointer'}}>
+        ← Back
+      </button>
+      <ActiveScreen />
+    </div>
+  );
+}
+"""
+
+
+def _escape_js(text: str) -> str:
+    return str(text or "").replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").strip()
+
+
+def _extract_flutter_class(code: str):
+    m = re.search(r"class\s+([A-Za-z_]\w*)\s+extends\s+(?:StatelessWidget|StatefulWidget)", code or "")
+    return m.group(1) if m else None
+
+
+def _extract_js_component_name(code: str):
+    code = code or ""
+    for pattern in (
+        r"export\s+default\s+function\s+([A-Z][\w$]*)\s*\(",
+        r"function\s+([A-Z][\w$]*)\s*\(",
+        r"(?:const|let|var)\s+([A-Z][\w$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
+        r"export\s+default\s+([A-Z][\w$]*)\s*;?",
+    ):
+        m = re.search(pattern, code)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _pick_seed_color(screens: list) -> str:
+    counts: dict = {}
+    for screen in screens:
+        for color in (screen.get("colors") or []):
+            c = str(color).upper()
+            if re.fullmatch(r"#[0-9A-F]{6}", c):
+                counts[c] = counts.get(c, 0) + 1
+    if not counts:
+        return "#6750A4"
+
+    def weight(item):
+        c, n = item
+        r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+        chroma = max(r, g, b) - min(r, g, b)
+        return n * (1.0 if chroma > 20 else 0.1)
+
+    return max(counts.items(), key=weight)[0]
+
+
+def _save_screen_artifacts(project_dir: Path, index: int, filename: str, contents: bytes, result: dict) -> dict:
+    """Persist one screen's artifacts to projects/<job_id>/screens/<nn>/ and return
+    a lightweight ref (never the base64 preview blobs)."""
+    screen_dir = project_dir / "screens" / f"{index:02d}"
+    screen_dir.mkdir(parents=True, exist_ok=True)
+    orig_ext = Path(filename).suffix.lower() or ".png"
+    (screen_dir / f"original{orig_ext}").write_bytes(contents)
+    (screen_dir / "filename.txt").write_text(filename, encoding="utf-8")
+
+    target = result.get("target") or "flutter"
+    ext = TARGET_CODE_EXT.get(target, ".js")
+    code = result.get("code") or ""
+    (screen_dir / f"screen{ext}").write_text(code, encoding="utf-8")
+    html = result.get("html") or ""
+    if html:
+        (screen_dir / "render_source.html").write_text(html, encoding="utf-8")
+    ui_json = result.get("json") or "{}"
+    (screen_dir / "ir.json").write_text(ui_json, encoding="utf-8")
+    refined_ir = result.get("refined_ir")
+    if refined_ir:
+        (screen_dir / "ir.refined.json").write_text(refined_ir, encoding="utf-8")
+
+    for field, name in (("html_render_preview", "render.png"), ("sam_preview", "sam.png")):
+        b64 = result.get(field)
+        if b64:
+            try:
+                (screen_dir / name).write_bytes(base64.b64decode(b64))
+            except Exception as decode_err:
+                print(f"NOTE: could not decode {field}: {decode_err}")
+
+    rel = f"screens/{index:02d}"
+    return {
+        "index": index,
+        "status": "ok",
+        "filename": filename,
+        "dir": rel,
+        "target": target,
+        "code_file": f"{rel}/screen{ext}",
+        "ir_file": f"{rel}/ir.json",
+        "original_file": f"{rel}/original{orig_ext}",
+        "render_file": f"{rel}/render.png" if (screen_dir / "render.png").exists() else None,
+        "artifact_ref": result.get("artifact_ref"),
+        "match_status": result.get("ir_match_status"),
+        "model_used": result.get("model_used"),
+        "clip_similarity": result.get("clip_similarity"),
+        "colors": result.get("colors") or [],
+    }
+
+
+def _scaffold_flutter(scaffold_dir: Path, screens: list, seed_hex: str) -> None:
+    (scaffold_dir / "lib" / "screens").mkdir(parents=True, exist_ok=True)
+    (scaffold_dir / "pubspec.yaml").write_text(_FLUTTER_PUBSPEC, encoding="utf-8")
+    seed = seed_hex.lstrip("#").upper()
+    (scaffold_dir / "lib" / "theme.dart").write_text(_FLUTTER_THEME.replace("__SEED__", seed), encoding="utf-8")
+
+    imports, routes, used = [], [], set()
+    for i, screen in enumerate(screens, start=1):
+        code = screen["code"].strip()
+        if "package:flutter/material.dart" not in code:
+            code = "import 'package:flutter/material.dart';\n\n" + code
+        fname = f"screen_{i:02d}.dart"
+        (scaffold_dir / "lib" / "screens" / fname).write_text(code + "\n", encoding="utf-8")
+        cls = _extract_flutter_class(code)
+        if cls:
+            if cls in used:
+                # Duplicate class name: import under a library prefix so both
+                # screens coexist in one Dart library.
+                prefix = f"screen_{i:02d}"
+                imports.append(f"import 'screens/{fname}' as {prefix};")
+                call = f"{prefix}.{cls}()"
+            else:
+                used.add(cls)
+                imports.append(f"import 'screens/{fname}';")
+                call = f"{cls}()"
+            title = _escape_js(screen.get("filename") or f"Screen {i:02d}")
+            routes.append(
+                "            ListTile(\n"
+                f"              title: const Text('{title}'),\n"
+                "              trailing: const Icon(Icons.chevron_right),\n"
+                "              onTap: () => Navigator.push(\n"
+                "                context,\n"
+                f"                MaterialPageRoute(builder: (_) => {call}),\n"
+                "              ),\n"
+                "            ),"
+            )
+    if not routes:
+        routes.append("            const ListTile(title: Text('No screens were compiled.')),")
+    main_dart = _FLUTTER_MAIN.replace("__IMPORTS__", "\n".join(imports)).replace("__ROUTES__", "\n".join(routes))
+    (scaffold_dir / "lib" / "main.dart").write_text(main_dart, encoding="utf-8")
+
+
+def _scaffold_react_native(scaffold_dir: Path, screens: list) -> None:
+    (scaffold_dir / "src" / "screens").mkdir(parents=True, exist_ok=True)
+    (scaffold_dir / "package.json").write_text(_RN_PACKAGE_JSON, encoding="utf-8")
+    (scaffold_dir / "app.json").write_text(
+        json.dumps({"name": "GeneratedRNApp", "displayName": "GeneratedRNApp"}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (scaffold_dir / "index.js").write_text(_RN_INDEX_JS, encoding="utf-8")
+    (scaffold_dir / "babel.config.js").write_text(_RN_BABEL_JS, encoding="utf-8")
+    (scaffold_dir / "metro.config.js").write_text(_RN_METRO_JS, encoding="utf-8")
+
+    imports, entries, used = [], [], set()
+    for i, screen in enumerate(screens, start=1):
+        code = screen["code"].strip()
+        name = _extract_js_component_name(code)
+        if name and "export default" not in code:
+            code = code.rstrip() + f"\n\nexport default {name};\n"
+        fname = f"screen_{i:02d}.js"
+        (scaffold_dir / "src" / "screens" / fname).write_text(code + "\n", encoding="utf-8")
+        if name:
+            ident = name
+            suffix = 2
+            while ident in used:
+                ident = f"{name}{suffix}"
+                suffix += 1
+            used.add(ident)
+            imports.append(f"import {ident} from './screens/screen_{i:02d}';")
+            title = _escape_js(screen.get("filename") or f"Screen {i:02d}")
+            entries.append(f"  {{name: '{title}', component: {ident}}},")
+    app_js = _RN_APP_JS.replace("__IMPORTS__", "\n".join(imports)).replace("__SCREEN_ENTRIES__", "\n".join(entries))
+    (scaffold_dir / "App.js").write_text(app_js, encoding="utf-8")
+
+
+def _scaffold_react_js(scaffold_dir: Path, screens: list) -> None:
+    (scaffold_dir / "src" / "screens").mkdir(parents=True, exist_ok=True)
+    (scaffold_dir / "package.json").write_text(_REACT_PACKAGE_JSON, encoding="utf-8")
+    (scaffold_dir / "vite.config.js").write_text(_REACT_VITE_CONFIG, encoding="utf-8")
+    (scaffold_dir / "index.html").write_text(_REACT_INDEX_HTML, encoding="utf-8")
+    (scaffold_dir / "src" / "main.jsx").write_text(_REACT_MAIN_JSX, encoding="utf-8")
+
+    imports, entries, used = [], [], set()
+    for i, screen in enumerate(screens, start=1):
+        code = screen["code"].strip()
+        name = _extract_js_component_name(code)
+        if name and "export default" not in code:
+            code = code.rstrip() + f"\n\nexport default {name};\n"
+        fname = f"screen_{i:02d}.jsx"
+        (scaffold_dir / "src" / "screens" / fname).write_text(code + "\n", encoding="utf-8")
+        if name:
+            ident = name
+            suffix = 2
+            while ident in used:
+                ident = f"{name}{suffix}"
+                suffix += 1
+            used.add(ident)
+            imports.append(f"import {ident} from './screens/screen_{i:02d}.jsx';")
+            title = _escape_js(screen.get("filename") or f"Screen {i:02d}")
+            entries.append(f"  {{name: '{title}', component: {ident}}},")
+    app_jsx = _REACT_APP_JSX.replace("__IMPORTS__", "\n".join(imports)).replace("__SCREEN_ENTRIES__", "\n".join(entries))
+    (scaffold_dir / "src" / "App.jsx").write_text(app_jsx, encoding="utf-8")
+
+
+def _build_scaffold(project_dir: Path, target: str, screens: list, project_id: str) -> list:
+    scaffold_dir = project_dir / "scaffold"
+    scaffold_dir.mkdir(parents=True, exist_ok=True)
+
+    ok_screens = []
+    for screen in screens:
+        if screen.get("status") != "ok" or not screen.get("code_file"):
+            continue
+        code_path = project_dir / screen["code_file"]
+        if code_path.is_file():
+            ok_screens.append({**screen, "code": code_path.read_text(encoding="utf-8", errors="replace")})
+
+    seed = _pick_seed_color(screens)
+    if target == "flutter":
+        _scaffold_flutter(scaffold_dir, ok_screens, seed)
+        screen_rel = "scaffold/lib/screens/screen_{:02d}.dart"
+    elif target == "react_native":
+        _scaffold_react_native(scaffold_dir, ok_screens)
+        screen_rel = "scaffold/src/screens/screen_{:02d}.js"
+    else:
+        _scaffold_react_js(scaffold_dir, ok_screens)
+        screen_rel = "scaffold/src/screens/screen_{:02d}.jsx"
+
+    # T4: map each manifest screen index -> its scaffold file so the workspace
+    # can link an image/analysis panel straight to the generated component.
+    scaffold_map = {
+        screen["index"]: screen_rel.format(i)
+        for i, screen in enumerate(ok_screens, start=1)
+    }
+    files = sorted(p.relative_to(project_dir).as_posix() for p in scaffold_dir.rglob("*") if p.is_file())
+    return files, scaffold_map
+
+
+def _process_zip_pipeline(job, contents: bytes, target: str = "flutter") -> dict:
+    """T3 batch: run the FULL pipeline for every image in a ZIP archive.
+    Per-screen failures are isolated; the result carries refs + summary only."""
+    total_start = time.perf_counter()
+    project_id = job["job_id"]
+    project_dir = PROJECTS_DIR / project_id
+    project_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(contents))
+    except zipfile.BadZipFile:
+        raise ValueError("The uploaded file is not a valid ZIP archive")
+
+    with archive:
+        entries = []
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            name = info.filename.replace("\\", "/")
+            if not name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                continue
+            if name.startswith("__MACOSX/") or Path(name).name.startswith("."):
+                continue
+            entries.append(info)
+        entries.sort(key=lambda i: i.filename.lower())
+        if not entries:
+            raise ValueError("The ZIP archive contains no supported images (png/jpg/webp)")
+
+        skipped = max(0, len(entries) - BATCH_MAX_SCREENS)
+        entries = entries[:BATCH_MAX_SCREENS]
+        total = len(entries)
+
+        job["stage"] = f"Batch starting: {total} screens (target={target})"
+        job["progress"] = {"current_file": "", "processed": 0, "total": total, "eta_sec": None}
+
+        screens, errors = [], []
+        t_batch = time.perf_counter()
+        cancelled = False
+
+        for idx, info in enumerate(entries, start=1):
+            filename = Path(info.filename).name
+            if job.get("cancel_requested"):
+                cancelled = True
+                break
+            done_before = idx - 1
+            elapsed = time.perf_counter() - t_batch
+            eta = round((elapsed / done_before) * (total - done_before), 1) if done_before else None
+            job["progress"] = {"current_file": filename, "processed": done_before, "total": total, "eta_sec": eta}
+            job["stage"] = f"Screen {idx}/{total}: {filename}"
+
+            try:
+                if info.file_size > 25 * 1024 * 1024:
+                    raise ValueError("Image exceeds 25 MB")
+                raw = archive.read(info)
+                sub_job = {"stage": "", "steps": [], "progress": {}}  # isolates per-screen stage logs
+                result = _process_ui_pipeline(sub_job, raw, target=target)
+                screens.append(_save_screen_artifacts(project_dir, idx, filename, raw, result))
+            except Exception as err:
+                traceback.print_exc()
+                errors.append({"index": idx, "filename": filename, "error": str(err)})
+                screens.append({"index": idx, "filename": filename, "status": "failed", "error": str(err)})
+
+            job["progress"] = {
+                "current_file": filename,
+                "processed": idx,
+                "total": total,
+                "eta_sec": round((time.perf_counter() - t_batch) / idx * (total - idx), 1),
+            }
+            if job.get("cancel_requested"):
+                cancelled = True
+                break
+
+    processed_count = len(screens)
+    scaffold_files, scaffold_map = _build_scaffold(project_dir, target, screens, project_id)
+    for screen in screens:
+        if screen.get("status") == "ok":
+            screen["scaffold_file"] = scaffold_map.get(screen["index"])
+    elapsed_total = round(time.perf_counter() - total_start, 2)
+    summary = {
+        "project_id": project_id,
+        "target": target,
+        "total": total,
+        "processed": processed_count,
+        "completed": sum(1 for s in screens if s.get("status") == "ok"),
+        "failed": sum(1 for s in screens if s.get("status") == "failed"),
+        "skipped": skipped,
+        "cancelled": cancelled,
+        "elapsed_sec": elapsed_total,
+        "avg_sec_per_screen": round(elapsed_total / processed_count, 2) if processed_count else 0,
+    }
+    manifest = {
+        "project_id": project_id,
+        "target": target,
+        "created_at": time.time(),
+        "summary": summary,
+        "screens": screens,
+        "scaffold_files": scaffold_files,
+    }
+    (project_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    job["progress"] = {"current_file": "", "processed": processed_count, "total": total, "eta_sec": 0}
+    if cancelled:
+        status_line = (
+            f"Batch cancelled: {summary['completed']}/{processed_count} processed screens compiled "
+            f"of {total} (target={target})"
+        )
+    else:
+        status_line = f"Batch complete: {summary['completed']}/{total} screens compiled (target={target})"
+    return {
+        "status": status_line,
+        "project_id": project_id,
+        "target": target,
+        "summary": summary,
+        "screens": screens,
+        "errors": errors,
+        "scaffold": {"files": scaffold_files},
+    }
+
+
+def _project_dir_or_404(project_id: str) -> Path:
+    base = (PROJECTS_DIR / Path(str(project_id)).name).resolve()
+    if not base.is_dir():
+        raise HTTPException(status_code=404, detail=f"Unknown project '{project_id}'")
+    return base
+
+
+def _project_file_path(project_id: str, rel_path: str) -> Path:
+    base = _project_dir_or_404(project_id)
+    candidate = (base / rel_path).resolve()
+    try:
+        candidate.relative_to(base)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid path")
+    return candidate
+
+
+def _file_is_text(path: Path) -> bool:
+    return path.suffix.lower() in TEXT_FILE_EXTS or path.name in ("pubspec.yaml",)
+
+
+# T4: first-written snapshot of each project file, so "Reset to generated"
+# can restore the originally generated content even after edits + reloads.
+ORIGINALS_DIRNAME = ".originals"
+
+
+def _project_original_path(base: Path, fp: Path) -> Path:
+    rel = fp.relative_to(base)
+    return (base / ORIGINALS_DIRNAME / rel).resolve()
+
+
+@app.post("/api/process_zip")
+async def process_zip(
+    file: UploadFile = File(...),
+    target: Optional[str] = Form("flutter"),
+    _=Depends(require_api_key)
+):
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Empty file upload")
+    if Path(file.filename or "").suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="Upload a ZIP archive")
+    target = (target or "flutter").strip().lower().replace("-", "_")
+    if target not in COMPILE_TARGETS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown target '{target}'. Choose one of: {', '.join(COMPILE_TARGETS)}",
+        )
+
+    job = _create_job("process_zip")
+    job["progress"] = {"current_file": "", "processed": 0, "total": 0, "eta_sec": None}
+    _spawn_job(job, _process_zip_pipeline, contents, target)
+    return {
+        "job_id": job["job_id"],
+        "status": job["status"],
+        "target": target,
+        "message": "Batch started. Poll /api/jobs/" + job["job_id"],
+    }
+
+
+class ProjectFilePayload(BaseModel):
+    content: str
+
+
+@app.get("/api/projects/{project_id}/files")
+async def project_files(project_id: str, _=Depends(require_api_key)):
+    base = _project_dir_or_404(project_id)
+    files = []
+    for p in sorted(base.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(base).as_posix()
+        # Hide internal sidecar dirs (e.g. .originals) from the workspace tree.
+        if any(part.startswith(".") for part in rel.split("/")):
+            continue
+        files.append({
+            "path": rel,
+            "size": p.stat().st_size,
+            "text": _file_is_text(p),
+            "kind": "scaffold" if rel.startswith("scaffold/") else ("screen" if rel.startswith("screens/") else "meta"),
+        })
+    manifest = {}
+    mpath = base / "manifest.json"
+    if mpath.exists():
+        try:
+            manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            manifest = {}
+    return {"project_id": project_id, "files": files, "manifest": manifest}
+
+
+@app.get("/api/projects/{project_id}/file")
+async def project_file_get(
+    project_id: str,
+    path: str,
+    original: bool = False,
+    _=Depends(require_api_key)
+):
+    fp = _project_file_path(project_id, path)
+    if not fp.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    if original:
+        # T4: return the first-written snapshot so the editor can reset to it.
+        base = _project_dir_or_404(project_id)
+        snap = _project_original_path(base, fp)
+        if snap.is_file():
+            fp = snap
+    if _file_is_text(fp):
+        return {"path": path, "content": fp.read_text(encoding="utf-8", errors="replace")}
+    media = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}.get(
+        fp.suffix.lower(), "application/octet-stream"
+    )
+    return Response(content=fp.read_bytes(), media_type=media)
+
+
+@app.put("/api/projects/{project_id}/file")
+async def project_file_put(
+    project_id: str,
+    path: str,
+    payload: ProjectFilePayload,
+    _=Depends(require_api_key)
+):
+    fp = _project_file_path(project_id, path)
+    if not _file_is_text(fp):
+        raise HTTPException(status_code=400, detail="Only text files can be edited")
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    # Snapshot the pristine generated content before the first user edit.
+    if fp.is_file():
+        snap = _project_original_path(_project_dir_or_404(project_id), fp)
+        if not snap.exists():
+            snap.parent.mkdir(parents=True, exist_ok=True)
+            snap.write_bytes(fp.read_bytes())
+    fp.write_text(payload.content, encoding="utf-8")
+    return {"path": path, "saved": True, "size": fp.stat().st_size}
+
+
+@app.get("/api/projects/{project_id}/scaffold.zip")
+async def project_scaffold_zip(project_id: str, _=Depends(require_api_key)):
+    base = _project_dir_or_404(project_id)
+    scaffold_dir = base / "scaffold"
+    if not scaffold_dir.is_dir():
+        raise HTTPException(status_code=404, detail="No scaffold generated for this project")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(scaffold_dir.rglob("*")):
+            if p.is_file():
+                zf.write(p, p.relative_to(scaffold_dir).as_posix())
+    headers = {"Content-Disposition": f'attachment; filename="{Path(project_id).name}-scaffold.zip"'}
+    return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
+
 
 if __name__ == "__main__":
     import uvicorn

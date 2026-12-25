@@ -82,30 +82,158 @@ export async function saveApiUrl(url) {
   return { ok: true };
 }
 
-// Drop the runtime override and fall back to the build-time default.
-export function resetApiUrl() {
-  try {
-    localStorage.removeItem(LS_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
 // Poll a backend job until it finishes. onUpdate receives every intermediate
 // snapshot so the UI can render live stage progress.
-export async function pollJob(jobId, onUpdate, { intervalMs = 1500, maxAttempts = 600 } = {}) {
+// Resilient to transient network blips (e.g. a pod sleeping/waking): retries
+// with backoff before giving up, so a run is not killed by one failed poll.
+export async function pollJob(
+  jobId,
+  onUpdate,
+  { intervalMs = 1500, maxAttempts = 600, shouldStop } = {},
+) {
+  const cancelledError = () => {
+    const err = new Error("Job cancelled");
+    err.cancelled = true;
+    return err;
+  };
+  let consecutiveFailures = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const res = await axios.get(`${API}/api/jobs/${jobId}`, {
-      headers: apiHeaders(),
-      timeout: 30000,
-    });
-    const job = res.data;
-    if (onUpdate) onUpdate(job);
+    if (shouldStop?.()) throw cancelledError();
+    try {
+      const res = await axios.get(`${API}/api/jobs/${jobId}`, {
+        headers: apiHeaders(),
+        timeout: 30000,
+      });
+      consecutiveFailures = 0;
+      const job = res.data;
+      if (onUpdate) onUpdate(job);
 
-    if (job.status === "completed") return job;
-    if (job.status === "failed") throw new Error(job.error || "Job failed on the server");
+      if (job.status === "completed") return job;
+      if (job.status === "failed") {
+        // T4: attach the job snapshot so callers can surface partial results.
+        const err = new Error(job.error || "Job failed on the server");
+        err.job = job;
+        throw err;
+      }
+    } catch (err) {
+      // Job-level failure / cancellation: rethrow immediately.
+      if (!err?.isAxiosError) throw err;
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= 5) throw err;
+      // Exponential-ish backoff: 1.5s, 3s, 6s, 12s
+      await new Promise((resolve) => setTimeout(resolve, intervalMs * Math.pow(2, consecutiveFailures - 1)));
+      continue;
+    }
 
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   throw new Error("Job timed out while polling for results");
+}
+
+export async function cancelJob(jobId) {
+  try {
+    const res = await axios.post(`${API}/api/jobs/${jobId}/cancel`, {}, {
+      headers: apiHeaders(),
+      timeout: 10000,
+    });
+    return res.data;
+  } catch {
+    return null;
+  }
+}
+
+// Lightweight boot-time health probe. Returns { ok, data?, error? }.
+export async function checkHealth() {
+  try {
+    const res = await axios.get(`${API}/health`, { timeout: 8000 });
+    if (res.data && res.data.status === "ok") return { ok: true, data: res.data };
+    return { ok: false, error: "Unexpected health response" };
+  } catch (err) {
+    return { ok: false, error: err.response ? `HTTP ${err.response.status}` : err.message };
+  }
+}
+
+// ── T6 knowledge base query ─────────────────────────────────────────────────
+export async function searchKb({ query, collection = "documents_kb", topK = 5 }) {
+  const res = await axios.post(
+    `${API}/api/kb/search`,
+    { query, collection, top_k: topK },
+    { headers: apiHeaders(), timeout: 30000 },
+  );
+  return res.data;
+}
+
+// ── T3 project / scaffold API helpers ───────────────────────────────────────
+export async function fetchProjectFiles(projectId) {
+  const res = await axios.get(`${API}/api/projects/${projectId}/files`, { headers: apiHeaders(), timeout: 20000 });
+  return res.data;
+}
+
+export async function fetchProjectFile(projectId, path, { original = false } = {}) {
+  const res = await axios.get(`${API}/api/projects/${projectId}/file`, {
+    params: original ? { path, original: true } : { path },
+    headers: apiHeaders(),
+    timeout: 20000,
+  });
+  return res.data;
+}
+
+export async function saveProjectFile(projectId, path, content) {
+  const res = await axios.put(
+    `${API}/api/projects/${projectId}/file`,
+    { content },
+    { params: { path }, headers: apiHeaders(), timeout: 20000 },
+  );
+  return res.data;
+}
+
+// Binary project files (images) require the API key header, so fetch as a blob
+// and let the caller build/revoke an object URL.
+export async function fetchProjectBlob(projectId, path) {
+  const res = await axios.get(`${API}/api/projects/${projectId}/file`, {
+    params: { path },
+    headers: apiHeaders(),
+    responseType: "blob",
+    timeout: 30000,
+  });
+  return URL.createObjectURL(res.data);
+}
+
+// Trigger a browser download for a text file (edited scaffold reflected because
+// it reads the current editor content).
+export function downloadTextFile(filename, content) {
+  const blob = new Blob([content ?? ""], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export function projectFileUrl(projectId, path) {
+  // Images are fetched with headers; build a blob URL via axios when needed.
+  return `${API}/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`;
+}
+
+export function scaffoldZipUrl(projectId) {
+  return `${API}/api/projects/${projectId}/scaffold.zip`;
+}
+
+export async function downloadScaffoldZip(projectId) {
+  const res = await axios.get(scaffoldZipUrl(projectId), {
+    headers: apiHeaders(),
+    responseType: "blob",
+    timeout: 60000,
+  });
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${projectId}-scaffold.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }

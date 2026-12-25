@@ -4,9 +4,9 @@ import { AppCtx } from "../context/AppCtx";
 import { getTheme, applyTheme } from "../theme";
 
 const CONNECTORS = [
-  { key: "image", ico: "▦", label: "Image", match: (w) => w === "image" || w === "screenshot", go: "image" },
+  { key: "image", ico: "▦", label: "Image", match: (w) => w === "image", go: "image" },
   { key: "figma", ico: "◆", label: "Figma", match: (w) => w === "figma", go: "figma" },
-  { key: "jira", ico: "◈", label: "Jira", match: (w) => w === "jira" || w === "storyforge", go: "storyforge" },
+  { key: "jira", ico: "◈", label: "Jira", match: (w) => w === "storyforge", go: "storyforge" },
 ];
 
 export function Header() {
@@ -25,6 +25,8 @@ export function Header() {
     apiChecking,
     handleSaveApiUrl,
     getActiveConnectorLabel,
+    health,
+    recheckHealth,
   } = useContext(AppCtx);
 
   const [theme, setTheme] = useState(getTheme());
@@ -85,7 +87,41 @@ export function Header() {
       </button>
 
       <div className="connection-status">
-        <div className="status-indicator"></div>
+        <div
+          className="status-indicator"
+          title={
+            health?.status === "ok"
+              ? "Backend online"
+              : health?.status === "down"
+                ? `Backend unreachable — pod may be asleep${health.error ? ` (${health.error})` : ""}`
+                : "Checking backend health…"
+          }
+          onClick={() => health?.status !== "checking" && recheckHealth?.()}
+          style={{
+            cursor: "pointer",
+            background:
+              health?.status === "ok"
+                ? "var(--success)"
+                : health?.status === "down"
+                  ? "var(--danger)"
+                  : "var(--warning)",
+            boxShadow:
+              health?.status === "down"
+                ? "0 0 8px var(--danger)"
+                : health?.status === "ok"
+                  ? "0 0 6px var(--success)"
+                  : "none",
+          }}
+        />
+        {health?.status === "down" && (
+          <span
+            onClick={() => recheckHealth?.()}
+            title="Click to retry the health check"
+            style={{ fontSize: 10, fontWeight: 700, color: "var(--danger)", cursor: "pointer", whiteSpace: "nowrap" }}
+          >
+            pod asleep?
+          </span>
+        )}
         {apiEditing ? (
           <span className="api-edit-row">
             <input
