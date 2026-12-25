@@ -1454,3 +1454,15 @@ body {
   border-radius: 50%;
   animation: fk-spin 0.7s linear infinite;
 }
+
+/* Hide Netlify's injected free-plan "Powered by Netlify" badge / HUD frames */
+#nl-badge-frame,
+#nl-hud-frame,
+iframe[title="Powered by Netlify"] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  opacity: 0 !important;
+}

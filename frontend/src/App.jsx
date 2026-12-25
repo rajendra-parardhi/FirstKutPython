@@ -84,6 +84,23 @@ function App() {
     handleProcessUiPipeline,
   } = pipeline;
 
+  // Hide Netlify's free-plan injected "Powered by Netlify" badge/HUD frame.
+  useEffect(() => {
+    const HUD_KEYS = ["nl-hud:public:v1", "nl-hud:owner-private:v1"];
+    try {
+      HUD_KEYS.forEach((key) => localStorage.setItem(key, "hidden"));
+    } catch { /* ignore */ }
+    const strip = () => {
+      document.getElementById("nl-badge-frame")?.remove();
+      document.getElementById("nl-hud-frame")?.remove();
+      document.querySelectorAll('iframe[title="Powered by Netlify"]').forEach((el) => el.remove());
+    };
+    strip();
+    const observer = new MutationObserver(strip);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+
   // IR match modal decisions (KB modal state stays here in App)
   const handleDecisionEnrichRepo = () => {
     setIsMatchModalOpen(false);
