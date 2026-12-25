@@ -5,12 +5,13 @@ Last updated: 2026-12-25
 ## Live environment (current)
 
 - **Frontend:** https://firstkut-ui.netlify.app
-- **Backend (RunPod proxy):** https://5dvmxgtgw6lfeo-8000.proxy.runpod.net (Netlify is currently baked to this URL).
-- **Pod status:** all pods are currently **EXITED / stopped** (no GPU compute billing):
-  - `5dvmxgtgw6lfeo` (`firstkut-api-v3`, NVIDIA A40, CA-MTL-1, ~$0.59/hr) — the URL Netlify currently uses
-  - `k6ldvp360t6at8` (`firstkut-api`, NVIDIA RTX A5000 24 GB, ~$0.27/hr) — original A5000 pod
-  - `n0rvh23tr8v35g` (`firstkut-api-v2`, NVIDIA A40) — stopped
-- **Health check (when running):** https://5dvmxgtgw6lfeo-8000.proxy.runpod.net/health → JSON with `"status":"ok"`, `"device":"cuda"`, `"gemini_configured":true`, `"provider"`, `"code_model"`, and the 7 `stages` names.
+- **Backend (RunPod proxy):** https://el08qhkldixv5l-8000.proxy.runpod.net (Netlify is currently baked to this URL).
+- **Pod status:**
+  - `el08qhkldixv5l` (`firstkut-api-a5000`, NVIDIA RTX A5000 24 GB, CA-MTL-1, ~$0.27/hr) — **RUNNING now**
+  - `5dvmxgtgw6lfeo` (`firstkut-api-v3`, NVIDIA A40) — EXITED
+  - `k6ldvp360t6at8` (`firstkut-api`, NVIDIA RTX A5000 24 GB) — EXITED (host full)
+  - `n0rvh23tr8v35g` (`firstkut-api-v2`, NVIDIA A40) — EXITED
+- **Health check:** https://el08qhkldixv5l-8000.proxy.runpod.net/health → JSON with `"status":"ok"`, `"device":"cuda"`, `"gemini_configured":true`, `"provider":"gemini"`, `"code_model":"gemini-3.8-flash"`, and the 7 `stages` names.
 
 > **Pod GPU policy (standing instruction):** next time the pod is started/created, use
 > **NVIDIA RTX A5000 (24 GB) or smaller/cheaper** in CA-MTL-1 (prefer starting the existing
